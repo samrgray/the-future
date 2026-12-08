@@ -1,0 +1,236 @@
+import Foundation
+
+enum APIError: LocalizedError {
+    case http(Int, String)
+
+    var errorDescription: String? {
+        switch self {
+        case .http(let code, let body): "Google Calendar returned \(code): \(body.prefix(200))"
+        }
+    }
+}
+
+/// Read-only client for the Google Calendar v3 REST API.
+struct GoogleCalendarAPI: Sendable {
+    let auth: GoogleAuth
+
+    private static let base = "https://www.googleapis.com/calendar/v3"
+
+    func calendars() async throws -> [GCalendar] {
+        var result: [GCalendar] = []
+        var pageToken: String?
+        repeat {
+            var query = [URLQueryItem(name: "maxResults", value: "250")]
+            if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
+            let page: CalendarListPage = try await get("/users/me/calendarList", query: query)
+            for item in page.items ?? [] where item.deleted != true && item.hidden != true {
+                result.append(GCalendar(
+                    id: item.id,
+                    name: item.summaryOverride ?? item.summary ?? item.id,
+                    backgroundHex: item.backgroundColor ?? "#4285f4",
+                    foregroundHex: item.foregroundColor ?? "#ffffff",
+                    isPrimary: item.primary ?? false,
+                    selectedInGoogle: item.selected ?? false
+                ))
+            }
+            pageToken = page.nextPageToken
+        } while pageToken != nil
+
+        return result.sorted {
+            if $0.isPrimary != $1.isPrimary { return $0.isPrimary }
+            return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+    }
+
+    func eventColors() async throws -> [String: EventColor] {
+        let response: ColorsResponse = try await get("/colors", query: [])
+        return response.event ?? [:]
+    }
+
+    /// Events overlapping [from, to), with recurring events expanded into instances.
+    func events(calendarID: String, from: Date, to: Date, palette: [String: EventColor]) async throws -> [CalendarEvent] {
+        let iso = ISO8601DateFormatter()
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~@")
+        let path = "/calendars/\(calendarID.addingPercentEncoding(withAllowedCharacters: allowed) ?? calendarID)/events"
+
+        var result: [CalendarEvent] = []
+        var pageToken: String?
+        repeat {
+            var query = [
+                URLQueryItem(name: "timeMin", value: iso.string(from: from)),
+                URLQueryItem(name: "timeMax", value: iso.string(from: to)),
+                URLQueryItem(name: "singleEvents", value: "true"),
+                URLQueryItem(name: "maxResults", value: "2500"),
+            ]
+            if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
+            let page: EventListPage = try await get(path, query: query)
+            result += (page.items ?? []).compactMap { Self.makeEvent($0, calendarID: calendarID, palette: palette) }
+            pageToken = page.nextPageToken
+        } while pageToken != nil
+        return result
+    }
+
+    // MARK: - Request
+
+    private func get<T: Decodable>(_ path: String, query: [URLQueryItem], retry: Bool = true) async throws -> T {
+        var comps = URLComponents(string: Self.base)!
+        comps.percentEncodedPath += path
+        comps.queryItems = query.isEmpty ? nil : query
+
+        var req = URLRequest(url: comps.url!)
+        let token = try await auth.accessToken()
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let (data, response) = try await URLSession.shared.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 && retry {
+            await auth.invalidateAccessToken()
+            return try await get(path, query: query, retry: false)
+        }
+        guard (200..<300).contains(status) else {
+            throw APIError.http(status, String(decoding: data, as: UTF8.self))
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    // MARK: - Mapping
+
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .current
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private static func parse(_ value: APIDate) -> Date? {
+        if let day = value.date { return dayFormatter.date(from: day) }
+        guard let stamp = value.dateTime else { return nil }
+        let plain = ISO8601DateFormatter()
+        if let date = plain.date(from: stamp) { return date }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: stamp)
+    }
+
+    private static func makeEvent(_ e: APIEvent, calendarID: String, palette: [String: EventColor]) -> CalendarEvent? {
+        guard e.status != "cancelled",
+              let startValue = e.start, let endValue = e.end,
+              let start = parse(startValue), let end = parse(endValue)
+        else { return nil }
+
+        let attendees = (e.attendees ?? [])
+            .filter { $0.resource != true }
+            .compactMap { a -> Attendee? in
+                guard let email = a.email else { return nil }
+                return Attendee(
+                    name: a.displayName,
+                    email: email,
+                    response: a.responseStatus ?? "needsAction",
+                    isSelf: a.isSelf ?? false,
+                    isOrganizer: a.organizer ?? false
+                )
+            }
+
+        let video = e.hangoutLink ?? e.conferenceData?.entryPoints?
+            .first(where: { $0.entryPointType == "video" })?.uri
+        let color = e.colorId.flatMap { palette[$0] }
+
+        return CalendarEvent(
+            id: "\(calendarID)|\(e.id)",
+            calendarID: calendarID,
+            title: (e.summary?.isEmpty == false) ? e.summary! : "(No title)",
+            start: start,
+            end: max(end, start),
+            isAllDay: startValue.date != nil,
+            location: e.location,
+            notes: e.description,
+            htmlLink: e.htmlLink,
+            videoLink: video,
+            backgroundHex: color?.background,
+            foregroundHex: color?.foreground,
+            attendees: attendees,
+            organizer: e.organizer?.displayName ?? e.organizer?.email,
+            selfDeclined: attendees.contains { $0.isSelf && $0.response == "declined" }
+        )
+    }
+}
+
+// MARK: - Wire format
+
+private struct CalendarListPage: Decodable {
+    let items: [CalendarListItem]?
+    let nextPageToken: String?
+}
+
+private struct CalendarListItem: Decodable {
+    let id: String
+    let summary: String?
+    let summaryOverride: String?
+    let backgroundColor: String?
+    let foregroundColor: String?
+    let primary: Bool?
+    let selected: Bool?
+    let hidden: Bool?
+    let deleted: Bool?
+}
+
+private struct ColorsResponse: Decodable {
+    let event: [String: EventColor]?
+}
+
+private struct EventListPage: Decodable {
+    let items: [APIEvent]?
+    let nextPageToken: String?
+}
+
+private struct APIEvent: Decodable {
+    let id: String
+    let status: String?
+    let summary: String?
+    let description: String?
+    let location: String?
+    let htmlLink: String?
+    let hangoutLink: String?
+    let colorId: String?
+    let start: APIDate?
+    let end: APIDate?
+    let attendees: [APIAttendee]?
+    let organizer: APIPerson?
+    let conferenceData: APIConference?
+}
+
+private struct APIDate: Decodable {
+    let date: String?
+    let dateTime: String?
+}
+
+private struct APIAttendee: Decodable {
+    let email: String?
+    let displayName: String?
+    let responseStatus: String?
+    let isSelf: Bool?
+    let organizer: Bool?
+    let resource: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case email, displayName, responseStatus, organizer, resource
+        case isSelf = "self"
+    }
+}
+
+private struct APIPerson: Decodable {
+    let email: String?
+    let displayName: String?
+}
+
+private struct APIConference: Decodable {
+    let entryPoints: [APIEntryPoint]?
+}
+
+private struct APIEntryPoint: Decodable {
+    let entryPointType: String?
+    let uri: String?
+}

@@ -1,0 +1,54 @@
+import SwiftUI
+import UIKit
+
+extension UIColor {
+    convenience init(hex: String) {
+        var s = hex.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("#") { s.removeFirst() }
+        var value: UInt64 = 0x4285F4
+        if s.count == 6 { Scanner(string: s).scanHexInt64(&value) }
+        self.init(
+            red: CGFloat((value >> 16) & 0xFF) / 255,
+            green: CGFloat((value >> 8) & 0xFF) / 255,
+            blue: CGFloat(value & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+
+    /// Linear mix toward `other`. `amount` 0 keeps self, 1 gives other. Always opaque.
+    func mixed(with other: UIColor, amount: CGFloat) -> UIColor {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        other.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return UIColor(
+            red: r1 + (r2 - r1) * amount,
+            green: g1 + (g2 - g1) * amount,
+            blue: b1 + (b2 - b1) * amount,
+            alpha: 1
+        )
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        self.init(uiColor: UIColor(hex: hex))
+    }
+
+    /// Shifts a color toward the background it sits on rather than using
+    /// transparency, so it stays opaque. Adapts to light and dark mode.
+    static func faded(_ color: UIColor, by amount: CGFloat, toward background: UIColor = .systemBackground) -> Color {
+        Color(uiColor: UIColor { traits in
+            color.resolvedColor(with: traits).mixed(with: background.resolvedColor(with: traits), amount: amount)
+        })
+    }
+
+    static func faded(_ color: Color, by amount: CGFloat) -> Color {
+        faded(UIColor(color), by: amount)
+    }
+
+    /// Background for alternate months, so month boundaries read while scrolling.
+    static let alternateMonth = Color.faded(.label, by: 0.955)
+    static let gridLine = Color.faded(.label, by: 0.85)
+    static let dimmedText = Color.faded(.label, by: 0.5)
+}

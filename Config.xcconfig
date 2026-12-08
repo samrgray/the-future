@@ -1,0 +1,6 @@
+// Fill these in, then build.
+// GOOGLE_CLIENT_ID: the iOS OAuth client ID from Google Cloud, e.g. 1234-abcd.apps.googleusercontent.com
+// DEVELOPMENT_TEAM: your Apple Developer team ID (Xcode > Settings > Accounts)
+
+GOOGLE_CLIENT_ID =
+DEVELOPMENT_TEAM =

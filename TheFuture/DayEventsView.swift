@@ -1,0 +1,43 @@
+import SwiftUI
+
+/// Every event on one day, opened from a day cell or "+N more".
+struct DayEventsView: View {
+    let date: Date
+
+    @EnvironmentObject private var store: EventStore
+
+    var body: some View {
+        NavigationStack {
+            let events = store.events(on: date)
+            List {
+                if events.isEmpty {
+                    Text("No events")
+                        .foregroundStyle(Color.dimmedText)
+                }
+                ForEach(events) { event in
+                    NavigationLink {
+                        EventDetailView(event: event)
+                    } label: {
+                        HStack(spacing: 12) {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(store.colors(for: event).background)
+                                .frame(width: 4)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(event.title)
+                                    .strikethrough(event.selfDeclined)
+                                    .lineLimit(2)
+                                Text(EventFormat.timeRange(event, on: date))
+                                    .font(.caption)
+                                    .foregroundStyle(Color.dimmedText)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
