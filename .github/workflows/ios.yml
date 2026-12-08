@@ -1,0 +1,103 @@
+name: iOS
+
+# Builds on GitHub’s Macs. Every push to main is compiled; once the App Store Connect
+# secrets are set, it’s also signed and uploaded to TestFlight. Adapted from Ligatures.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testflight:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - name: Check the App Store Connect secrets
+        id: ready
+        run: |
+          if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8" ] && [ -n "$DEVELOPMENT_TEAM" ]; then
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Compile only. To upload to TestFlight, add ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 and APPLE_TEAM_ID as repository secrets."
+          fi
+      - uses: actions/checkout@v4
+      - name: Use the newest Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$X/Contents/Developer"
+          xcodebuild -version
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen >/dev/null
+          xcodegen generate
+      - name: Archive
+        run: |
+          set -o pipefail
+          # Built unsigned; the export step signs it with Apple’s cloud-managed distribution
+          # certificate. Each run gets a higher build number than the last.
+          BUILD=$(( ${{ github.run_number }} + 100 ))
+          xcodebuild -project TheFuture.xcodeproj -scheme TheFuture -configuration Release \
+            -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/TheFuture.xcarchive" \
+            DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            archive > archive.log 2>&1 \
+            || { grep -E "^/.*: error: " archive.log | sort -u | head -40 | while IFS= read -r line; do
+                   file=$(echo "$line" | sed -E "s#^$GITHUB_WORKSPACE/([^:]+):([0-9]+):([0-9]+): error: .*#\1#")
+                   ln=$(echo "$line" | sed -E 's#^[^:]+:([0-9]+):[0-9]+: error: .*#\1#')
+                   msg=$(echo "$line" | sed -E 's#^.*: error: (.*)$#\1#')
+                   echo "::error file=$file,line=$ln::$msg"
+                 done
+                 grep -E "error:" archive.log | grep -vE "^/.*: error: " | sort -u | head -10 | while IFS= read -r l; do echo "::error::$l"; done
+                 exit 1; }
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+      - name: Upload to TestFlight
+        if: steps.ready.outputs.ok
+        run: |
+          set -o pipefail
+          KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s' "$ASC_KEY_P8" > "$KEY"
+          APP="$RUNNER_TEMP/TheFuture.xcarchive/Products/Applications/TheFuture.app"
+          codesign --force --sign - "$APP"
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$DEVELOPMENT_TEAM</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/TheFuture.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates -authenticationKeyPath "$KEY" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" > export.log 2>&1 \
+            || { grep -E "error:|Error|failed" export.log | sort -u | head -20 | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
+          echo "Uploaded build $BUILD to TestFlight." >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish the logs to the ci-logs branch
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/logs"
+          mkdir -p "$out"
+          cp archive.log export.log "$out/" 2>/dev/null || true
+          echo "${{ github.sha }}" > "$out/commit.txt"
+          cd "$out"
+          git init -q -b ci-logs
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -qm "Build logs for ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-logs

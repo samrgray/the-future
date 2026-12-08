@@ -59,7 +59,7 @@ struct MonthScrollView: View {
                         .scrollTargetLayout()
                     }
                     .scrollPosition(id: $topWeek, anchor: .top)
-                    .simultaneousGesture(pinch)
+                    .gesture(pinch)
                     .refreshable { await store.refresh(force: true) }
                     .onAppear { proxy.scrollTo(todayAnchor, anchor: .top) }
                 }
@@ -116,17 +116,18 @@ struct MonthScrollView: View {
         return probe.formatted(.dateTime.month(.wide).year())
     }
 
-    private var pinch: some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
+    private var pinch: PinchRecognizer {
+        PinchRecognizer(
+            onChange: { scale in
                 let base = pinchStartHeight ?? rowHeight
                 if pinchStartHeight == nil { pinchStartHeight = rowHeight }
-                rowHeight = min(max(base * value.magnification, RowMetrics.minRowHeight), RowMetrics.maxRowHeight)
-            }
-            .onEnded { _ in
+                rowHeight = min(max(base * scale, RowMetrics.minRowHeight), RowMetrics.maxRowHeight)
+            },
+            onEnd: {
                 pinchStartHeight = nil
                 UserDefaults.standard.set(Double(rowHeight), forKey: Self.heightKey)
             }
+        )
     }
 
     @ViewBuilder
