@@ -178,6 +178,9 @@ struct MonthScrollView: View {
                     .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, y in
                         scrollOffset.y = y
                     }
+                    .onScrollPhaseChange { _, phase in
+                        scrollOffset.touching = phase == .interacting
+                    }
                     .scrollTargetBehavior(WeekSnapBehavior(
                         offset: scrollOffset,
                         rowFrames: rowFrames,

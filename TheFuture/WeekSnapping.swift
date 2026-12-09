@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// The month's latest scroll offset. A reference type, so updating it while scrolling
-/// doesn't redraw the month.
+/// The month's latest scroll offset, and whether a finger is on it. A reference type,
+/// so updating it while scrolling doesn't redraw the month.
 final class ScrollOffset {
     var y: CGFloat = 0
+    var touching = false
 }
 
 /// Snaps the month so a week row's top edge lands at the top, and keeps flicks short:
@@ -32,15 +33,10 @@ struct WeekSnapBehavior: ScrollTargetBehavior {
         let tops = rowTops(from: start)
         guard tops.count > 1, let first = tops.first, let last = tops.last else { return }
 
+        // Leave programmatic scrolls (today, fit month, lifting a day above the pane) alone:
+        // they pick their own spot, which needn't be a row edge.
         let isFling = abs(context.velocity.dy) > 0.0001
-        // Not a fling (a programmatic scroll, or a size change). Only tidy up small offsets;
-        // jumps such as today or fit month already land on a row.
-        guard isFling else {
-            if abs(travel) < rowHeight, let nearest = nearest(to: projectedY, in: tops) {
-                target.rect.origin.y = nearest
-            }
-            return
-        }
+        guard isFling || offset.touching else { return }
 
         // A gentle release: settle on whichever row edge is closest.
         if abs(travel) < rowHeight * 0.25 {
