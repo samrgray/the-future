@@ -295,7 +295,7 @@ struct TimeScrubReadoutView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
-        .frame(maxWidth: 320)
+        .frame(maxWidth: 340)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
         .allowsHitTesting(false)
@@ -321,6 +321,9 @@ struct TimeScrubReadoutView: View {
         }
     }
 
+    private static let colonWidth: CGFloat = 14
+    private static let bandWidth = HourWheel.columnWidth + colonWidth + TimeWheel.width
+
     private var wheels: some View {
         HStack(spacing: 0) {
             HourWheel(rows: (-4...4).map { (offset: Int) -> TimeWheel.Row in
@@ -332,13 +335,19 @@ struct TimeScrubReadoutView: View {
             Text(":")
                 .font(TimeWheel.font)
                 .padding(.bottom, 4)
+                .frame(width: Self.colonWidth)
             TimeWheel(rows: minuteRows)
         }
-        .background(
+        // The band covers just the chosen time: from the chosen hour's left
+        // edge to the minutes, not the earlier hours fading out to the left.
+        .background(alignment: .trailing) {
             RoundedRectangle(cornerRadius: 8)
                 .fill(Color(.tertiarySystemFill))
-                .frame(height: TimeWheel.rowHeight)
-        )
+                .frame(width: Self.bandWidth, height: TimeWheel.rowHeight)
+        }
+        // Balance the earlier hours on the left with as much empty room on the
+        // right, so the chosen time sits in the middle of the card and screen.
+        .padding(.trailing, HourWheel.columnWidth * (HourWheel.visibleColumns - 1))
     }
 }
 

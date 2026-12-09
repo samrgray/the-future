@@ -87,7 +87,11 @@ struct EventEditorView: View {
                         get: { draft.isAllDay },
                         set: { draft.setAllDay($0) }
                     ))
-                    LabeledContent("Starts") {
+                    // The label on top, then the date and time from the left, so the
+                    // time field sits near the middle of the screen with room to drag
+                    // either way.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Starts")
                         HStack(spacing: 6) {
                             DatePicker("Starts", selection: Binding(
                                 get: { draft.start },
@@ -99,11 +103,16 @@ struct EventEditorView: View {
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .environment(\.timeZone, draft.isAllDay ? .current : draft.startZone)
                     if !draft.isAllDay {
                         durationRow
                     }
-                    LabeledContent("Ends") {
+                    // The label on top, then the date and time from the left, so the
+                    // time field sits near the middle of the screen with room to drag
+                    // either way.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Ends")
                         HStack(spacing: 6) {
                             DatePicker("Ends", selection: Binding(
                                 get: { draft.end },
@@ -115,6 +124,7 @@ struct EventEditorView: View {
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .environment(\.timeZone, draft.isAllDay ? .current : draft.endZone)
                     if !draft.isAllDay {
                         NavigationLink {
