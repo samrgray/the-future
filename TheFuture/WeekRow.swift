@@ -202,15 +202,22 @@ struct WeekRow: View {
                         .allowsHitTesting(false)
                 }
 
-                // Today: a 1px white outline around the cell below the red strip, under the events.
+                // Today: a 1px red line down the cell's sides and along its bottom, joining the
+                // red strip at the top. Drawn under the events.
                 if let t = todayCol {
                     let x0 = (CGFloat(t) * colWidth).rounded()
                     let x1 = (CGFloat(t + 1) * colWidth).rounded()
-                    Rectangle()
-                        .strokeBorder(Color.white, lineWidth: 1 / displayScale)
-                        .frame(width: x1 - x0, height: height - RowMetrics.header)
-                        .offset(x: x0, y: dropY(t) + RowMetrics.header)
-                        .allowsHitTesting(false)
+                    let px = 1 / displayScale
+                    let top = dropY(t) + RowMetrics.header
+                    let bottom = dropY(t) + height
+                    Path { p in
+                        p.move(to: CGPoint(x: x0 + px / 2, y: top))
+                        p.addLine(to: CGPoint(x: x0 + px / 2, y: bottom - px / 2))
+                        p.addLine(to: CGPoint(x: x1 - px / 2, y: bottom - px / 2))
+                        p.addLine(to: CGPoint(x: x1 - px / 2, y: top))
+                    }
+                    .stroke(Color.today, lineWidth: px)
+                    .allowsHitTesting(false)
                 }
 
                 // A bar running across the month change is drawn in two pieces, one per level.

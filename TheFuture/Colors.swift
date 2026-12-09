@@ -59,6 +59,6 @@ extension Color {
     /// than both month shades, so the menu reads as its own surface.
     static let menuBackground = Color.faded(.label, by: 0.9)
     static let menuDivider = Color.faded(.label, by: 0.8)
-    /// Today's header strip. System red adapts to dark mode.
+    /// Today's header strip and outline. System red adapts to dark mode.
     static let today = Color(uiColor: .systemRed)
 }
