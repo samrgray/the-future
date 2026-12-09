@@ -252,6 +252,10 @@ final class EventStore: ObservableObject {
         freshChunks.removeAll()
         if force { syncReport = ["Sync started \(Date().formatted(date: .omitted, time: .standard))"] }
         await loadCalendars()
+        if force {
+            syncReport.append("Signed-in access: \(api.auth.grantedScope ?? "unknown")")
+            syncReport.append("Calendars: \(calendars.count)" + (errorMessage.map { ", error: \($0)" } ?? ""))
+        }
         await loadAround(anchor)
     }
 
@@ -317,6 +321,10 @@ final class EventStore: ObservableObject {
         let api = api
         let palette = palette
         let calendarIDs = calendars.map(\.id)
+        guard !calendarIDs.isEmpty else {
+            syncReport.append("No calendars to fetch events from; kept saved events.")
+            return
+        }
 
         let results = await withTaskGroup(of: (String, Result<[CalendarEvent], Error>).self) { group in
             for id in calendarIDs {

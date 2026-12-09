@@ -28,11 +28,13 @@ struct GoogleCalendarAPI: Sendable {
 
     func calendars() async throws -> [GCalendar] {
         var result: [GCalendar] = []
+        var listed = 0
         var pageToken: String?
         repeat {
             var query = [URLQueryItem(name: "maxResults", value: "250")]
             if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
             let page: CalendarListPage = try await get("/users/me/calendarList", query: query)
+            listed += page.items?.count ?? 0
             for item in page.items ?? [] where item.deleted != true && item.hidden != true {
                 result.append(GCalendar(
                     id: item.id,
@@ -47,6 +49,10 @@ struct GoogleCalendarAPI: Sendable {
             pageToken = page.nextPageToken
         } while pageToken != nil
 
+        // An empty list would leave nothing to fetch events from, and wipe the month view.
+        guard !result.isEmpty else {
+            throw APIError.http(0, "Google returned no calendars (\(listed) listed, all hidden or deleted).")
+        }
         return result.sorted {
             if $0.isPrimary != $1.isPrimary { return $0.isPrimary }
             return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending

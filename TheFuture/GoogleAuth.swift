@@ -157,9 +157,14 @@ final class GoogleAuth: NSObject, ObservableObject {
         let access_token: String
         let expires_in: Double
         let refresh_token: String?
+        let scope: String?
     }
 
+    /// The permissions Google actually granted, which can be fewer than requested.
+    var grantedScope: String? { UserDefaults.standard.string(forKey: "google.grantedScope") }
+
     private func keep(_ token: TokenResponse) {
+        if let scope = token.scope { UserDefaults.standard.set(scope, forKey: "google.grantedScope") }
         accessTokenValue = token.access_token
         accessTokenExpiry = Date().addingTimeInterval(token.expires_in)
     }
