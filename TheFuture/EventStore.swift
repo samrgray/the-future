@@ -24,6 +24,8 @@ final class EventStore: ObservableObject {
         static let hidden = "hiddenCalendarIDs"
         static let hiddenInitialized = "hiddenCalendarIDsInitialized"
         static let lastSynced = "lastSynced"
+        /// The zone floating events were last moved to in Google.
+        static let refloatedZone = "refloatedZone"
     }
 
     private let api: GoogleCalendarAPI
@@ -33,6 +35,8 @@ final class EventStore: ObservableObject {
     private var cal: Calendar { Calendar.current }
     /// Bumped when the time zone changes, so fetches begun before it are dropped.
     private var zoneGeneration = 0
+    /// Set once per launch, since events saved elsewhere may need moving too.
+    private var refloatPending = true
     private var calendarsByID: [String: GCalendar] = [:]
     private var palette: [String: EventColor] = [:]
     private var chunks: [Int: [CalendarEvent]] = [:]
@@ -492,6 +496,7 @@ final class EventStore: ObservableObject {
         lastRefresh = Date()
         await loadCalendars()
         await loadAround(anchor)
+        if await refloat() { await refresh(force: true) }
     }
 
     /// Re-fetches calendars and the events around the current scroll position.
@@ -519,6 +524,30 @@ final class EventStore: ObservableObject {
         rebuildIndex()
         saveCache()
         await refresh(force: true)
+        if await refloat() { await refresh(force: true) }
+    }
+
+    /// Moves floating events in Google to this iPhone's zone, keeping their
+    /// clock times, so Google matches what the app shows. The app reads them
+    /// as local either way; this is for Google and other apps. Runs at launch
+    /// and on a zone change. Returns whether anything changed.
+    @discardableResult
+    func refloat() async -> Bool {
+        let zone = TimeZone.current
+        guard UserDefaults.standard.string(forKey: Keys.refloatedZone) != zone.identifier || refloatPending else { return false }
+        refloatPending = false
+        let from = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: Date())) ?? Date()
+        var changed = 0
+        var failed = false
+        for calendar in writableCalendars {
+            do {
+                changed += try await api.refloat(calendarID: calendar.id, to: zone, from: from)
+            } catch {
+                failed = true
+            }
+        }
+        if !failed { UserDefaults.standard.set(zone.identifier, forKey: Keys.refloatedZone) }
+        return changed > 0
     }
 
     func ensureLoaded(around date: Date) {

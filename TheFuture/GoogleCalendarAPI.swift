@@ -222,6 +222,46 @@ struct GoogleCalendarAPI: Sendable {
         return result
     }
 
+    /// Re-saves this calendar's floating events (see EventDraft.floatingKey)
+    /// that end after `from` in `zone`, at the same clock times, so Google
+    /// shows them where the iPhone now is. A series is re-saved once, as a
+    /// whole. Guests aren't emailed. Returns how many changed.
+    func refloat(calendarID: String, to zone: TimeZone, from: Date) async throws -> Int {
+        let path = Self.eventsPath(calendarID)
+        var changed = 0
+        var pageToken: String?
+        repeat {
+            var query = [
+                URLQueryItem(name: "privateExtendedProperty", value: "\(EventDraft.floatingKey)=1"),
+                URLQueryItem(name: "singleEvents", value: "false"),
+                URLQueryItem(name: "maxResults", value: "2500"),
+                URLQueryItem(name: "timeMin", value: ISO8601DateFormatter().string(from: from)),
+            ]
+            if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
+            let page: EventListPage = try await get(path, query: query)
+            for item in page.items ?? [] where item.status != "cancelled" {
+                guard let start = item.start?.dateTime, let end = item.end?.dateTime,
+                      start.count >= 19, end.count >= 19,
+                      item.start?.timeZone != zone.identifier || item.end?.timeZone != zone.identifier
+                else { continue }
+                // The clock time without its offset, placed in the new zone.
+                let body = try JSONSerialization.data(withJSONObject: [
+                    "start": ["dateTime": String(start.prefix(19)), "timeZone": zone.identifier],
+                    "end": ["dateTime": String(end.prefix(19)), "timeZone": zone.identifier],
+                ])
+                do {
+                    _ = try await data("PATCH", path + "/" + Self.encode(item.id),
+                                       query: Self.updatesQuery("none"), body: body)
+                    changed += 1
+                } catch {
+                    // An invitation the app can't change: leave it as it is.
+                }
+            }
+            pageToken = page.nextPageToken
+        } while pageToken != nil
+        return changed
+    }
+
     private static func updatesQuery(_ sendUpdates: String?) -> [URLQueryItem] {
         sendUpdates.map { [URLQueryItem(name: "sendUpdates", value: $0)] } ?? []
     }
