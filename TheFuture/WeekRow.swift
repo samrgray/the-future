@@ -110,41 +110,51 @@ struct WeekRow: View {
             let stepX = (CGFloat(firstOfMonthCol ?? 0) * colWidth).rounded()
 
             ZStack(alignment: .topLeading) {
+                // In a week holding a 1st, the new month's days sit lower by the gap. The old
+                // month's days keep the top, with blank space below them, and the new month's
+                // name goes in the blank space above its 1st.
                 HStack(spacing: 0) {
                     ForEach(0..<7, id: \.self) { i in
                         dayBackground(i)
-                            .frame(width: colWidth)
+                            .frame(width: colWidth, height: height)
                             .contentShape(Rectangle())
                             .onTapGesture { onShowDay(day(i)) }
+                            .offset(y: dropY(i))
                     }
                 }
+                .frame(height: gap + height, alignment: .top)
 
-                // In a week holding a 1st, the line between months steps down: the new month
-                // starts higher, leaving room for its name above the 1st.
                 Path { p in
-                    p.move(to: CGPoint(x: stepX, y: 0))
-                    p.addLine(to: CGPoint(x: geo.size.width, y: 0))
-                    if gap > 0 {
-                        p.move(to: CGPoint(x: 0, y: gap))
-                        p.addLine(to: CGPoint(x: stepX, y: gap))
-                        p.move(to: CGPoint(x: stepX, y: 0))
-                        p.addLine(to: CGPoint(x: stepX, y: gap))
+                    let c = firstOfMonthCol ?? 0
+                    // Top edges: the old month's at 0, the new month's at the gap.
+                    if c > 0 {
+                        p.move(to: .zero)
+                        p.addLine(to: CGPoint(x: stepX, y: 0))
+                        // Close off the old month's last days above the blank space.
+                        p.move(to: CGPoint(x: 0, y: height))
+                        p.addLine(to: CGPoint(x: stepX, y: height))
                     }
+                    p.move(to: CGPoint(x: stepX, y: gap))
+                    p.addLine(to: CGPoint(x: geo.size.width, y: gap))
                     for i in 1..<7 {
                         let x = (CGFloat(i) * colWidth).rounded()
-                        p.move(to: CGPoint(x: x, y: 0))
-                        p.addLine(to: CGPoint(x: x, y: gap + height))
+                        // The line between the months borders both, so it runs the full depth.
+                        let top: CGFloat = i <= c ? 0 : gap
+                        let bottom: CGFloat = i < c ? height : gap + height
+                        p.move(to: CGPoint(x: x, y: top))
+                        p.addLine(to: CGPoint(x: x, y: bottom))
                     }
                 }
                 .stroke(Color.gridLine, lineWidth: 0.5)
                 .allowsHitTesting(false)
 
                 if let col = firstOfMonthCol {
+                    // Same line as the old month's day numbers beside it.
                     Text(day(col).formatted(.dateTime.month(.abbreviated)))
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
-                        .frame(width: colWidth, height: gap)
+                        .frame(width: colWidth, height: RowMetrics.header)
                         .offset(x: CGFloat(col) * colWidth)
                         .allowsHitTesting(false)
                 }
@@ -152,14 +162,15 @@ struct WeekRow: View {
                 ForEach(0..<7, id: \.self) { i in
                     dayLabel(i)
                         .frame(width: colWidth, height: RowMetrics.header)
-                        .offset(x: CGFloat(i) * colWidth, y: gap)
+                        .offset(x: CGFloat(i) * colWidth, y: dropY(i))
                         .allowsHitTesting(false)
                 }
 
-                ForEach(layout.visible) { segment in
-                    chip(segment)
-                        .frame(width: CGFloat(segment.span) * colWidth - 3, height: RowMetrics.laneHeight)
-                        .offset(x: CGFloat(segment.startCol) * colWidth + 1.5, y: gap + laneY(segment.lane))
+                // A bar running across the month change is drawn in two pieces, one per level.
+                ForEach(pieces(layout.visible)) { piece in
+                    chip(piece.segment)
+                        .frame(width: CGFloat(piece.to - piece.from + 1) * colWidth - 3, height: RowMetrics.laneHeight)
+                        .offset(x: CGFloat(piece.from) * colWidth + 1.5, y: dropY(piece.from) + laneY(piece.segment.lane))
                 }
 
                 ForEach(layout.overflow) { more in
@@ -171,7 +182,7 @@ struct WeekRow: View {
                         .frame(width: colWidth - 3, height: RowMetrics.laneHeight, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture { onShowDay(day(more.col)) }
-                        .offset(x: CGFloat(more.col) * colWidth + 1.5, y: gap + laneY(more.lane))
+                        .offset(x: CGFloat(more.col) * colWidth + 1.5, y: dropY(more.col) + laneY(more.lane))
                 }
             }
             .contentShape(Rectangle())
@@ -194,6 +205,28 @@ struct WeekRow: View {
 
     private var topGap: CGFloat {
         firstOfMonthCol == nil ? 0 : monthGap
+    }
+
+    /// How far a day's cell sits below the row's top: the new month's days drop by the gap.
+    private func dropY(_ col: Int) -> CGFloat {
+        guard let c = firstOfMonthCol, col >= c else { return 0 }
+        return monthGap
+    }
+
+    private struct Piece: Identifiable {
+        let segment: WeekLayout.Segment
+        let from: Int
+        let to: Int
+        var id: String { "\(segment.id)-\(from)" }
+    }
+
+    private func pieces(_ segments: [WeekLayout.Segment]) -> [Piece] {
+        segments.flatMap { s -> [Piece] in
+            if let c = firstOfMonthCol, s.startCol < c, s.endCol >= c {
+                return [Piece(segment: s, from: s.startCol, to: c - 1), Piece(segment: s, from: c, to: s.endCol)]
+            }
+            return [Piece(segment: s, from: s.startCol, to: s.endCol)]
+        }
     }
 
     private func laneY(_ lane: Int) -> CGFloat {
