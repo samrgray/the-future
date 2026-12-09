@@ -25,6 +25,10 @@ struct MonthScrollView: View {
     @State private var menuDragX: CGFloat = 0
     @State private var menuDragIsHorizontal: Bool?
     @State private var newEventDay: DaySelection?
+    /// While a hold is down, and just after, taps are ignored so lifting the finger
+    /// doesn't also open the day in the pane.
+    @State private var holding = false
+    @State private var holdEndedAt: Date?
 
     private static let heightKey = "weekRowHeight"
     private let weeks: [Date]
@@ -132,7 +136,12 @@ struct MonthScrollView: View {
                                     monthGap: RowMetrics.monthGap(for: rowHeight),
                                     colors: { store.colors(for: $0) },
                                     onSelect: { show(.event($0)) },
-                                    onShowDay: { show(.day($0)) }
+                                    onShowDay: { show(.day($0)) },
+                                    onHoldDay: { holdDay($0) },
+                                    onHoldEnded: {
+                                        holding = false
+                                        holdEndedAt = Date()
+                                    }
                                 )
                                 .id(week)
                             }
@@ -193,6 +202,10 @@ struct MonthScrollView: View {
             .onChange(of: menuOpen) { _, open in
                 if open { pane = nil }
             }
+            // A safety net in case the hold's end never arrives once the editor covers the month.
+            .onChange(of: newEventDay == nil) { _, closed in
+                if closed { holding = false }
+            }
             .sheet(item: $newEventDay) { day in
                 if let calendarID = store.defaultCalendarID {
                     EventEditorView(newOn: day.date, calendarID: calendarID)
@@ -221,13 +234,23 @@ struct MonthScrollView: View {
     }
 
     private func show(_ content: PaneContent) {
+        if holding { return }
+        if let ended = holdEndedAt, Date().timeIntervalSince(ended) < 0.4 { return }
         if pane == nil { paneDetent = .medium }
         pane = content
     }
 
+    /// Holding a day opens the editor for a new event on it.
+    private func holdDay(_ date: Date) {
+        guard !menuOpen, store.defaultCalendarID != nil, newEventDay == nil else { return }
+        holding = true
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        startNewEvent(on: date)
+    }
+
     /// The editor is its own sheet, so close the pane before presenting it.
-    private func startNewEvent() {
-        let day = DaySelection(date: Date())
+    private func startNewEvent(on date: Date = Date()) {
+        let day = DaySelection(date: date)
         guard pane != nil else {
             newEventDay = day
             return

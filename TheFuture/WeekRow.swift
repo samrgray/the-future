@@ -96,6 +96,9 @@ struct WeekRow: View {
     let colors: (CalendarEvent) -> (background: Color, foreground: Color)
     let onSelect: (CalendarEvent) -> Void
     let onShowDay: (Date) -> Void
+    /// A half-second hold anywhere in a day's column, events included.
+    var onHoldDay: (Date) -> Void = { _ in }
+    var onHoldEnded: () -> Void = {}
 
     private let cal = Calendar.current
 
@@ -171,6 +174,14 @@ struct WeekRow: View {
                         .offset(x: CGFloat(more.col) * colWidth + 1.5, y: gap + laneY(more.lane))
                 }
             }
+            .contentShape(Rectangle())
+            .gesture(HoldRecognizer(
+                onBegan: { point in
+                    let col = min(6, max(0, Int(point.x / colWidth)))
+                    onHoldDay(day(col))
+                },
+                onEnded: onHoldEnded
+            ))
         }
         .frame(height: topGap + height)
         .clipped()
