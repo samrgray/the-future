@@ -15,7 +15,7 @@ struct TimeScrubReadout: Equatable {
 struct DragTimeField: View {
     let label: String
     let time: Date
-    /// The earliest time allowed, when it falls on the same day as `time`.
+    /// The earliest time allowed (an end time can’t go before the start).
     var earliest: Date? = nil
     let onChange: (Date) -> Void
     @Binding var readout: TimeScrubReadout?
@@ -24,8 +24,8 @@ struct DragTimeField: View {
     @State private var active = false
 
     var body: some View {
-        Text(time.formatted(date: .omitted, time: .shortened))
-            .monospacedDigit()
+        Text(time.formatted(Self.timeStyle))
+            .font(.body.monospaced())
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
             .background(
@@ -52,24 +52,28 @@ struct DragTimeField: View {
             }
     }
 
+    /// "09:05 AM": a leading zero and a monospaced font keep every character in place while dragging.
+    static let timeStyle = Date.FormatStyle.dateTime
+        .hour(.twoDigits(amPM: .abbreviated))
+        .minute(.twoDigits)
+
     private func begin(at point: CGPoint, width: CGFloat) {
         let cal = Calendar.current
         let day = time
-        var lowerBound = 0
-        if let earliest, cal.isDate(earliest, inSameDayAs: day) {
-            lowerBound = cal.component(.hour, from: earliest) * 60 + cal.component(.minute, from: earliest)
-        }
+        let minimum = self.earliest
         active = true
         driver.begin(
             hour: cal.component(.hour, from: day),
             minute: cal.component(.minute, from: day),
-            lowerBound: lowerBound,
             at: point,
             width: width
         ) { hour, minute, step in
-            let new = cal.date(bySettingHour: hour, minute: minute, second: 0, of: day)
-            if let new, new != time { onChange(new) }
-            readout = TimeScrubReadout(label: label, time: new ?? time, stepMinutes: step)
+            guard var new = cal.date(bySettingHour: hour, minute: minute, second: 0, of: day) else { return }
+            // The hour loops freely; a time before `earliest` holds at `earliest`
+            // until the drag comes back around past it.
+            if let minimum { new = max(new, minimum) }
+            onChange(new)
+            readout = TimeScrubReadout(label: label, time: new, stepMinutes: step)
         }
         readout = TimeScrubReadout(label: label, time: time, stepMinutes: 1)
     }
@@ -102,11 +106,11 @@ final class ScrubDriver {
     private let selection = UISelectionFeedbackGenerator()
     private var lastStep = 1
 
-    func begin(hour: Int, minute: Int, lowerBound: Int, at point: CGPoint, width: CGFloat,
+    func begin(hour: Int, minute: Int, at point: CGPoint, width: CGFloat,
                emit: @escaping (_ hour: Int, _ minute: Int, _ step: Int) -> Void) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         selection.prepare()
-        scrubber = TimeScrubber(hour: hour, minute: minute, lowerBound: lowerBound,
+        scrubber = TimeScrubber(hour: hour, minute: minute,
                                 at: point, width: width, time: CACurrentMediaTime())
         lastPoint = point
         lastStep = 1
@@ -204,15 +208,12 @@ struct TimeScrubReadoutView: View {
                 Text(readout.label)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Text(readout.time.formatted(date: .omitted, time: .shortened))
-                    .font(.system(size: 44, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
+                Text(readout.time.formatted(DragTimeField.timeStyle))
+                    .font(.system(size: 44, weight: .semibold, design: .monospaced))
                 hourStrip
                 Text(readout.stepMinutes == 1 ? "1 min steps" : "\(readout.stepMinutes) min steps")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
             }
         }
         .padding(.horizontal, 20)
@@ -220,7 +221,6 @@ struct TimeScrubReadoutView: View {
         .frame(maxWidth: 320)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
-        .animation(.snappy(duration: 0.12), value: readout)
         .allowsHitTesting(false)
     }
 

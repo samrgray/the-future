@@ -17,7 +17,8 @@ enum TimeScrubTuning {
     /// Hour ticks across the full screen width.
     static let hoursAcrossScreen: Double = 24
     /// Relative mode only: holding the finger this close to a screen edge keeps
-    /// moving the hour that way, so every hour is reachable from any press point.
+    /// moving the hour that way. Hours loop (11 PM wraps to midnight and back),
+    /// so every hour is reachable from any press point.
     static let edgeZone: CGFloat = 28
     static let edgeHoursPerSecond: Double = 3
 
@@ -25,7 +26,8 @@ enum TimeScrubTuning {
 
     /// Step sizes by vertical speed, slowest first. Dragging at least `minSpeed`
     /// points per second moves `minutes` per `points` dragged, snapping to
-    /// multiples of the step. Up is later, down is earlier.
+    /// multiples of the step. Up is later, down is earlier. Minutes loop within
+    /// the hour (:59 wraps to :00) and never change the hour.
     struct Step { let minSpeed: Double; let minutes: Int; let points: CGFloat }
     static let steps: [Step] = [
         Step(minSpeed: 0, minutes: 1, points: 7),
@@ -36,8 +38,6 @@ enum TimeScrubTuning {
     /// How quickly the measured speed follows the finger (seconds). Higher is
     /// smoother but slower to drop back to one-minute steps when you slow down.
     static let speedSmoothing: Double = 0.06
-    /// Minutes running past :59 or below :00 carry into the hour.
-    static let minutesCarryIntoHour = true
 }
 
 /// Turns finger movement into an hour and minute. Pure state, no UI, so it
@@ -48,16 +48,13 @@ struct TimeScrubber {
     let width: CGFloat
     let startX: CGFloat
     let startHour: Int
-    /// The earliest allowed time, in minutes after midnight.
-    let lowerBound: Int
 
     private(set) var hour: Int
     private(set) var minute: Int
     /// The minute step the current speed gives, for the readout.
     private(set) var stepMinutes = 1
 
-    /// Hours added to the finger's mapping by edge movement, minute carries, and
-    /// clamping, so the hour keeps following the finger without dead zones.
+    /// Hours added to the finger's mapping by holding near an edge.
     private var shift: Double = 0
     private var lastY: CGFloat
     private var lastTime: TimeInterval
@@ -65,13 +62,10 @@ struct TimeScrubber {
     /// Vertical points not yet turned into a step (up is positive).
     private var pending: CGFloat = 0
 
-    private static let lastMinute = 23 * 60 + 59
-
-    init(hour: Int, minute: Int, lowerBound: Int = 0, at point: CGPoint, width: CGFloat, time: TimeInterval) {
+    init(hour: Int, minute: Int, at point: CGPoint, width: CGFloat, time: TimeInterval) {
         self.width = max(width, 1)
         startX = point.x
         startHour = hour
-        self.lowerBound = min(max(lowerBound, 0), Self.lastMinute)
         self.hour = hour
         self.minute = minute
         lastY = point.y
@@ -98,11 +92,8 @@ struct TimeScrubber {
                 shift += T.edgeHoursPerSecond * dt
             }
         }
-        var raw = rawHour(at: point.x) + shift
-        let lowestHour = Double(lowerBound / 60)
-        if raw < lowestHour - 0.49 { shift += lowestHour - 0.49 - raw; raw = lowestHour - 0.49 }
-        if raw > 23.49 { shift -= raw - 23.49; raw = 23.49 }
-        hour = Int(raw.rounded())
+        let raw = Int((rawHour(at: point.x) + shift).rounded())
+        hour = ((raw % 24) + 24) % 24
 
         // Minutes.
         let dy = lastY - point.y
@@ -118,7 +109,6 @@ struct TimeScrubber {
             stepMinute(direction, by: step.minutes)
         }
 
-        clampToLowerBound()
         return totalMinutes != before
     }
 
@@ -131,29 +121,9 @@ struct TimeScrubber {
     }
 
     private mutating func stepMinute(_ direction: Int, by size: Int) {
-        if T.minutesCarryIntoHour {
-            let total = totalMinutes
-            let next = direction > 0
-                ? (total / size + 1) * size
-                : ((total + size - 1) / size - 1) * size
-            let clamped = min(max(next, 0), Self.lastMinute)
-            let newHour = clamped / 60
-            shift += Double(newHour - hour)
-            hour = newHour
-            minute = clamped % 60
-        } else {
-            let next = direction > 0
-                ? (minute / size + 1) * size
-                : ((minute + size - 1) / size - 1) * size
-            minute = ((next % 60) + 60) % 60
-        }
-    }
-
-    private mutating func clampToLowerBound() {
-        guard totalMinutes < lowerBound else { return }
-        let newHour = lowerBound / 60
-        shift += Double(newHour - hour)
-        hour = newHour
-        minute = lowerBound % 60
+        let next = direction > 0
+            ? (minute / size + 1) * size
+            : ((minute + size - 1) / size - 1) * size
+        minute = ((next % 60) + 60) % 60
     }
 }
