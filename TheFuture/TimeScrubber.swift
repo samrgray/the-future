@@ -18,6 +18,10 @@ enum TimeScrubTuning {
     static let switchDistance: CGFloat = 24
     static let straightness: CGFloat = 0.2  // about 11°
     static let straightSlack: CGFloat = 3
+    /// While dragging one part, movement heading more than this far off its
+    /// direction (drift per point along; 0.7 is about 35°) is ignored, so the
+    /// curve of a turn toward the other direction can't change it.
+    static let turnGate: Double = 0.7
 
     // MARK: Hours (horizontal)
 
@@ -102,6 +106,8 @@ struct TimeScrubber {
     /// it, so drift during the turn doesn't move the part being left.
     private var runStart: (hourTravel: Double, hourSteps: Int, minute: Int, pending: CGFloat) = (0, 0, 0, 0)
     private var speed: Double = 0
+    /// Smoothed finger velocity (points per second; y up), for its direction.
+    private var velocity = CGVector.zero
     /// Vertical points not yet turned into a step (up is positive).
     private var pending: CGFloat = 0
 
@@ -161,7 +167,10 @@ struct TimeScrubber {
         last = point
 
         let instant = Double(hypot(dx, dy)) / dt
-        speed += (instant - speed) * (1 - exp(-dt / T.speedSmoothing))
+        let smoothing = 1 - exp(-dt / T.speedSmoothing)
+        speed += (instant - speed) * smoothing
+        velocity.dx += (dx / dt - velocity.dx) * smoothing
+        velocity.dy += (dy / dt - velocity.dy) * smoothing
         if instant > T.restingSpeed { lastMoving = time }
 
         switch axis {
@@ -196,10 +205,15 @@ struct TimeScrubber {
                 hour = ((baseHour + hourSteps) % 24 + 24) % 24
                 lock(next)
                 if next == .hours { moveHours(by: carried) } else { moveMinutes(by: carried) }
-            } else if current == .hours {
-                moveHours(by: dx)
             } else {
-                moveMinutes(by: dy)
+                // Only movement heading along this part's direction counts; a
+                // curve toward the other direction is a turn, not a change.
+                let (v, w) = current == .hours
+                    ? (abs(velocity.dx), abs(velocity.dy))
+                    : (abs(velocity.dy), abs(velocity.dx))
+                if Double(w) <= Double(v) * T.turnGate {
+                    if current == .hours { moveHours(by: dx) } else { moveMinutes(by: dy) }
+                }
             }
         }
 
