@@ -76,7 +76,7 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>upload</string>
+            <key>destination</key><string>export</string>
             <key>teamID</key><string>$DEVELOPMENT_TEAM</string>
             <key>signingStyle</key><string>automatic</string>
             <key>manageAppVersionAndBuildNumber</key><false/>
@@ -87,6 +87,14 @@ jobs:
             -allowProvisioningUpdates -authenticationKeyPath "$KEY" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" > export.log 2>&1 \
             || { grep -E "error:|Error|failed" export.log | sort -u | head -20 | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
+          # Xcode 27’s export-and-upload asks App Store Connect for the app’s store configuration
+          # through an Xcode account, which a CI runner doesn’t have. Export the signed .ipa,
+          # then upload it with altool, which takes the API key directly.
+          mkdir -p ~/.appstoreconnect/private_keys
+          cp "$KEY" ~/.appstoreconnect/private_keys/
+          xcrun altool --upload-app --type ios --file "$RUNNER_TEMP/export/TheFuture.ipa" \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" >> export.log 2>&1 \
+            || { grep -iE "error|fail" export.log | sort -u | tail -20 | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
           echo "Uploaded build $BUILD to TestFlight." >> "$GITHUB_STEP_SUMMARY"
       - name: Publish the logs to the ci-logs branch
         if: always()
