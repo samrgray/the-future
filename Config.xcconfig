@@ -2,5 +2,5 @@
 // GOOGLE_CLIENT_ID: the iOS OAuth client ID from Google Cloud, e.g. 1234-abcd.apps.googleusercontent.com
 // DEVELOPMENT_TEAM: your Apple team ID, for building locally (CI passes it in)
 
-GOOGLE_CLIENT_ID =
+GOOGLE_CLIENT_ID = 554261602368-tt041c1vb228rdcshe1f7bt0mgim8r86.apps.googleusercontent.com
 DEVELOPMENT_TEAM =
