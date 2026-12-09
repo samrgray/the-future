@@ -11,7 +11,9 @@ struct TimeScrubReadout: Equatable {
     var axis: TimeScrubber.Axis? = nil
     /// How far each wheel sits between rows, so they follow the finger.
     var hourFraction: Double = 0
-    var minuteFraction: Double = 0
+    /// The minute wheel's center in minutes, and how far it shows single minutes (0 to 1).
+    var minutePosition: Double = 0
+    var minuteFineness: Double = 0
     var isHint = false
 }
 
@@ -126,10 +128,12 @@ struct DragTimeField: View {
             if new != time { onChange(new) }
             scrub.set(TimeScrubReadout(
                 label: label, time: new, stepMinutes: scrubber.stepMinutes, axis: scrubber.axis,
-                hourFraction: scrubber.hourFraction, minuteFraction: scrubber.minuteFraction
+                hourFraction: scrubber.hourFraction,
+                minutePosition: scrubber.minutePosition, minuteFineness: scrubber.fineness
             ))
         }
-        scrub.set(TimeScrubReadout(label: label, time: time, stepMinutes: TimeScrubTuning.coarseMinutes))
+        scrub.set(TimeScrubReadout(label: label, time: time, stepMinutes: TimeScrubTuning.coarseMinutes,
+                                   minutePosition: Double(cal.component(.minute, from: time))))
     }
 
     private func end() {
@@ -168,7 +172,7 @@ final class ScrubDriver {
         lastPoint = point
         self.emit = emit
         timer?.invalidate()
-        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.feed(self.lastPoint)
@@ -279,24 +283,39 @@ struct TimeScrubReadoutView: View {
         .allowsHitTesting(false)
     }
 
+    /// Every minute near the center, laid out by value. With only 5s showing,
+    /// five minutes share a row's height and the 1s between are invisible; as
+    /// single minutes come in, the spacing grows to a row each and the 1s fade
+    /// in, around a center that doesn't move.
+    private var minuteRows: [TimeWheel.Row] {
+        let center = readout.minutePosition
+        let f = readout.minuteFineness
+        let eased = f * f * (3 - 2 * f)
+        let rowsPerMinute = 0.2 + 0.8 * eased
+        let first = Int(center.rounded(.down)) - 16
+        return (first...(first + 33)).compactMap { (k: Int) -> TimeWheel.Row? in
+            let position = (Double(k) - center) * rowsPerMinute
+            guard abs(position) < 3 else { return nil }
+            let value = ((k % 60) + 60) % 60
+            let visibility = value % 5 == 0 || value == minute ? 1 : eased
+            return TimeWheel.Row(id: k, label: String(format: "%02d", value),
+                                 position: position, visibility: visibility)
+        }
+    }
+
     private var wheels: some View {
         HStack(spacing: 0) {
             // No leading zero, but right-aligned in a two-digit space, so the
             // last digit stays put beside the colon.
-            TimeWheel(fraction: readout.hourFraction, alignment: .trailing) { offset in
+            TimeWheel(rows: (-3...3).map { (offset: Int) -> TimeWheel.Row in
                 let h = ((hour + offset) % 24 + 24) % 24
-                return String(h % 12 == 0 ? 12 : h % 12)
-            }
+                return TimeWheel.Row(id: offset, label: String(h % 12 == 0 ? 12 : h % 12),
+                                     position: Double(offset) - readout.hourFraction)
+            }, alignment: .trailing)
             Text(":")
                 .font(TimeWheel.font)
                 .padding(.bottom, 4)
-            TimeWheel(fraction: readout.minuteFraction) { offset in
-                var m = minute
-                for _ in 0..<abs(offset) {
-                    m = TimeScrubber.minute(after: m, step: readout.stepMinutes, direction: offset > 0 ? 1 : -1)
-                }
-                return String(format: "%02d", m)
-            }
+            TimeWheel(rows: minuteRows)
             // As wide as the wider of AM and PM, so switching doesn't shift the wheels.
             ZStack(alignment: .leading) {
                 Text(cal.amSymbol).hidden()
@@ -318,11 +337,17 @@ struct TimeScrubReadoutView: View {
 /// and below fading out. Later values sit below, as in iOS pickers, so
 /// dragging up rolls them toward the middle.
 struct TimeWheel: View {
-    /// How far the drum has turned toward the next row (positive is toward later).
-    let fraction: Double
+    struct Row: Identifiable {
+        let id: Int
+        let label: String
+        /// Rows from the middle; positive is later, below.
+        let position: Double
+        /// Extra fade on top of the drum's own, for minutes fading in and out.
+        var visibility: Double = 1
+    }
+
+    let rows: [Row]
     var alignment: Alignment = .center
-    /// The label `offset` rows from the middle (positive is later, below).
-    let label: (Int) -> String
 
     static let rowHeight: CGFloat = 36
     static let width: CGFloat = 50
@@ -331,16 +356,15 @@ struct TimeWheel: View {
 
     var body: some View {
         ZStack {
-            ForEach(-3...3, id: \.self) { offset in
-                let position = Double(offset) - fraction
-                let distance = abs(position)
-                Text(label(offset))
+            ForEach(rows) { row in
+                let distance = abs(row.position)
+                Text(row.label)
                     .font(Self.font)
                     .frame(width: Self.width, alignment: alignment)
-                    .opacity(distance <= 1 ? 1 - 0.55 * distance : max(0, 0.45 - 0.27 * (distance - 1)))
+                    .opacity(row.visibility * (distance <= 1 ? 1 - 0.55 * distance : max(0, 0.45 - 0.27 * (distance - 1))))
                     .scaleEffect(x: 1, y: max(0.5, 1 - 0.18 * distance))
                     // Rows beyond the neighbors bunch up a little, like a drum's curve.
-                    .offset(y: CGFloat((position < 0 ? -1 : 1) * (min(distance, 1) + max(distance - 1, 0) * 0.84)) * Self.rowHeight)
+                    .offset(y: CGFloat((row.position < 0 ? -1 : 1) * (min(distance, 1) + max(distance - 1, 0) * 0.84)) * Self.rowHeight)
             }
         }
         .frame(width: Self.width, height: Self.rowHeight * 4.4)
