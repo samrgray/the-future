@@ -159,10 +159,32 @@ struct WeekRow: View {
                         .allowsHitTesting(false)
                 }
 
+                // Today: a red header strip behind the date, under the day numbers.
+                if let t = todayCol {
+                    let x0 = (CGFloat(t) * colWidth).rounded()
+                    let x1 = (CGFloat(t + 1) * colWidth).rounded()
+                    Rectangle()
+                        .fill(Color.today)
+                        .frame(width: x1 - x0, height: RowMetrics.header)
+                        .offset(x: x0, y: dropY(t))
+                        .allowsHitTesting(false)
+                }
+
                 ForEach(0..<7, id: \.self) { i in
                     dayLabel(i)
                         .frame(width: colWidth, height: RowMetrics.header)
                         .offset(x: CGFloat(i) * colWidth, y: dropY(i))
+                        .allowsHitTesting(false)
+                }
+
+                // Today: a thick red outline around the whole cell, drawn under the events.
+                if let t = todayCol {
+                    let x0 = (CGFloat(t) * colWidth).rounded()
+                    let x1 = (CGFloat(t + 1) * colWidth).rounded()
+                    Rectangle()
+                        .strokeBorder(Color.today, lineWidth: 2)
+                        .frame(width: x1 - x0, height: height)
+                        .offset(x: x0, y: dropY(t))
                         .allowsHitTesting(false)
                 }
 
@@ -201,6 +223,11 @@ struct WeekRow: View {
     /// The column of a month's 1st, if this week holds one.
     private var firstOfMonthCol: Int? {
         (0..<7).first { cal.component(.day, from: day($0)) == 1 }
+    }
+
+    /// The column of today, if this week holds it.
+    private var todayCol: Int? {
+        (0..<7).first { cal.isDateInToday(day($0)) }
     }
 
     private var topGap: CGFloat {
@@ -249,11 +276,7 @@ struct WeekRow: View {
             .font(.system(size: 12, weight: isToday || number == 1 ? .semibold : .regular))
             .monospacedDigit()
             .foregroundStyle(isToday ? Color.white : Color.primary)
-            .padding(.horizontal, isToday ? 6 : 0)
             .frame(minWidth: 20, minHeight: 18)
-            .background {
-                if isToday { Capsule().fill(Color.accentColor) }
-            }
     }
 
     @ViewBuilder
