@@ -25,6 +25,19 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(syncing)
+                    if !store.syncReport.isEmpty {
+                        NavigationLink("Sync details") {
+                            ScrollView {
+                                Text(store.syncReport.joined(separator: "\n"))
+                                    .font(.caption.monospaced())
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding()
+                            }
+                            .navigationTitle("Sync details")
+                            .navigationBarTitleDisplayMode(.inline)
+                        }
+                    }
                 } footer: {
                     if let message = store.errorMessage {
                         Text(message)
@@ -33,13 +46,6 @@ struct SettingsView: View {
                     }
                 }
 
-                if !store.syncReport.isEmpty {
-                    Section("Last sync") {
-                        Text(store.syncReport.joined(separator: "\n"))
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                    }
-                }
 
                 Section("Calendars") {
                     ForEach(store.calendars) { calendar in
