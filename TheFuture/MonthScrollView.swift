@@ -5,6 +5,12 @@ struct DaySelection: Identifiable {
     var id: Date { date }
 }
 
+/// What the bottom pane shows: one event, or every event on a day.
+enum PaneContent: Equatable {
+    case event(CalendarEvent)
+    case day(Date)
+}
+
 /// Continuous, vertically scrolling month view. Pinch to change week height.
 struct MonthScrollView: View {
     @EnvironmentObject private var store: EventStore
@@ -13,8 +19,8 @@ struct MonthScrollView: View {
     @State private var rowHeight: CGFloat
     @State private var pinchStartHeight: CGFloat?
     @State private var topWeek: Date?
-    @State private var selectedEvent: CalendarEvent?
-    @State private var selectedDay: DaySelection?
+    @State private var pane: PaneContent?
+    @State private var paneDetent: PresentationDetent = .medium
     @State private var menuOpen = false
     @State private var menuDragX: CGFloat = 0
     @State private var menuDragIsHorizontal: Bool?
@@ -124,8 +130,8 @@ struct MonthScrollView: View {
                                     events: store.visibleEvents(weekStart: week),
                                     height: rowHeight,
                                     colors: { store.colors(for: $0) },
-                                    onSelect: { selectedEvent = $0 },
-                                    onShowDay: { selectedDay = DaySelection(date: $0) }
+                                    onSelect: { show(.event($0)) },
+                                    onShowDay: { show(.day($0)) }
                                 )
                                 .id(week)
                             }
@@ -161,7 +167,7 @@ struct MonthScrollView: View {
                         ProgressView()
                     }
                     Button {
-                        newEventDay = DaySelection(date: Date())
+                        startNewEvent()
                     } label: {
                         Image(systemName: "plus")
                     }
@@ -174,17 +180,17 @@ struct MonthScrollView: View {
             .onChange(of: topWeek) { _, week in
                 if let week { store.ensureLoaded(around: week) }
             }
-            .sheet(item: $selectedEvent) { event in
-                EventDetailView(event: event)
-                    .presentationDetents([.medium, .large])
+            // One pane for days and events. It stays up at the medium height while the month
+            // behind it scrolls and takes taps, and a tap on another day or event swaps what it shows.
+            .sheet(isPresented: paneShown) {
+                paneView
+                    .presentationDetents([.medium, .large], selection: $paneDetent)
+                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                     .presentationDragIndicator(.visible)
                     .environmentObject(store)
             }
-            .sheet(item: $selectedDay) { day in
-                DayEventsView(date: day.date)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-                    .environmentObject(store)
+            .onChange(of: menuOpen) { _, open in
+                if open { pane = nil }
             }
             .sheet(item: $newEventDay) { day in
                 if let calendarID = store.defaultCalendarID {
@@ -192,6 +198,43 @@ struct MonthScrollView: View {
                         .environmentObject(store)
                 }
             }
+        }
+    }
+
+    private var paneShown: Binding<Bool> {
+        Binding(get: { pane != nil }, set: { if !$0 { pane = nil } })
+    }
+
+    @ViewBuilder
+    private var paneView: some View {
+        switch pane {
+        case .event(let event):
+            EventDetailView(event: event)
+                .id(event.id)
+        case .day(let date):
+            DayEventsView(date: date)
+                .id(date)
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private func show(_ content: PaneContent) {
+        if pane == nil { paneDetent = .medium }
+        pane = content
+    }
+
+    /// The editor is its own sheet, so close the pane before presenting it.
+    private func startNewEvent() {
+        let day = DaySelection(date: Date())
+        guard pane != nil else {
+            newEventDay = day
+            return
+        }
+        pane = nil
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            newEventDay = day
         }
     }
 
