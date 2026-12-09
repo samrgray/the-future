@@ -30,9 +30,8 @@ struct EventEditorView: View {
     /// Linked: changing the start moves the end too, keeping the duration.
     /// Unlinked: start and end change independently.
     @State private var durationLinked = true
-    /// While the duration is dragged sideways: its length in minutes when the
-    /// drag began, or nil for a drag that started out vertical (a scroll).
-    @State private var durationDrag: Int??
+    /// While the duration is being dragged: its length in minutes when the drag began.
+    @State private var durationDrag: Int?
     /// Email guests about this save (invitations, changes, cancellations).
     @State private var notifyGuests = true
 
@@ -195,7 +194,7 @@ struct EventEditorView: View {
                     }
                 }
             }
-            .scrollDisabled(timeScrub.isDragging)
+            .scrollDisabled(timeScrub.isDragging || durationDrag != nil)
             // Lets the duration row be shorter than a standard row.
             .environment(\.defaultMinListRowHeight, 20)
             .overlay(alignment: .top) {
@@ -296,11 +295,11 @@ struct EventEditorView: View {
             Text(Self.durationText(from: draft.start, to: draft.end))
                 .font(.subheadline)
                 .monospacedDigit()
-                .foregroundStyle(endsBeforeStart ? Color.red : (durationDrag ?? nil) != nil ? Color.primary : Color.secondary)
+                .foregroundStyle(endsBeforeStart ? Color.red : durationDrag != nil ? Color.primary : Color.secondary)
                 .padding(.vertical, 4)
                 .padding(.leading, 40)
                 .contentShape(Rectangle())
-                .simultaneousGesture(durationDragGesture)
+                .highPriorityGesture(durationDragGesture)
                 .accessibilityAdjustableAction { direction in
                     setDuration(Self.duration(stepping: currentDurationMinutes, by: direction == .increment ? 1 : -1))
                 }
@@ -335,18 +334,15 @@ struct EventEditorView: View {
         Int((draft.end.timeIntervalSince(draft.start) / 60).rounded())
     }
 
-    /// Sideways on the duration changes it, and so the end, in 15-minute steps
-    /// (right is longer), snapping to multiples of 15. A drag that starts out
-    /// vertical is left to the form's scrolling.
+    /// Dragging the duration up or down changes it, and so the end, in
+    /// 15-minute steps (up is longer, like the minutes), snapping to multiples
+    /// of 15. The form doesn't scroll while it's dragged.
     private var durationDragGesture: some Gesture {
-        DragGesture(minimumDistance: 6)
+        DragGesture(minimumDistance: 4)
             .onChanged { value in
-                let t = value.translation
-                if durationDrag == nil {
-                    durationDrag = abs(t.width) > abs(t.height) ? .some(currentDurationMinutes) : .some(nil)
-                }
-                guard let base = durationDrag ?? nil else { return }
-                let steps = Int((t.width / Self.durationStepPoints).rounded(.towardZero))
+                if durationDrag == nil { durationDrag = currentDurationMinutes }
+                guard let base = durationDrag else { return }
+                let steps = Int((-value.translation.height / Self.durationStepPoints).rounded(.towardZero))
                 let target = Self.duration(stepping: base, by: steps)
                 if target != currentDurationMinutes {
                     setDuration(target)
@@ -356,7 +352,7 @@ struct EventEditorView: View {
             .onEnded { _ in durationDrag = nil }
     }
 
-    /// Points of sideways drag per 15-minute step.
+    /// Points of drag per 15-minute step.
     private static let durationStepPoints: CGFloat = 18
     private static let durationStepMinutes = 15
 
