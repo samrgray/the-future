@@ -29,15 +29,14 @@ struct DragTimeField: View {
     @State private var active = false
 
     var body: some View {
-        Text(time.formatted(Self.timeStyle))
-            .font(.body.monospaced())
+        Self.timeText(time)
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
             .background(
-                active ? Color.accentColor.opacity(0.2) : Color(.tertiarySystemFill),
+                active ? Color(.systemFill) : Color(.tertiarySystemFill),
                 in: RoundedRectangle(cornerRadius: 8)
             )
-            .foregroundStyle(active ? Color.accentColor : isInvalid ? Color.red : Color.primary)
+            .foregroundStyle(isInvalid && !active ? Color.red : Color.primary)
             .scaleEffect(active ? 1.1 : 1)
             .animation(.snappy(duration: 0.15), value: active)
             .contentShape(Rectangle())
@@ -56,10 +55,22 @@ struct DragTimeField: View {
             }
     }
 
-    /// "09:05 AM": a leading zero and a monospaced font keep every character in place while dragging.
-    static let timeStyle = Date.FormatStyle.dateTime
-        .hour(.twoDigits(amPM: .abbreviated))
-        .minute(.twoDigits)
+    /// "09:05 AM": a leading zero, digits of equal width, and room for the wider
+    /// of AM and PM keep every character in place while dragging.
+    static func timeText(_ time: Date) -> some View {
+        let cal = Calendar.current
+        let hour = cal.component(.hour, from: time)
+        let minute = cal.component(.minute, from: time)
+        let digits = String(format: "%02d:%02d", hour % 12 == 0 ? 12 : hour % 12, minute)
+        return HStack(spacing: 4) {
+            Text(digits).monospacedDigit()
+            ZStack(alignment: .leading) {
+                Text(cal.amSymbol).hidden()
+                Text(cal.pmSymbol).hidden()
+                Text(hour < 12 ? cal.amSymbol : cal.pmSymbol)
+            }
+        }
+    }
 
     private func begin(at point: CGPoint, width: CGFloat) {
         let cal = Calendar.current
@@ -246,8 +257,7 @@ struct TimeScrubReadoutView: View {
                 return String(format: "%02d", m)
             }
             Text(hour < 12 ? cal.amSymbol : cal.pmSymbol)
-                .font(.system(size: 22, weight: .semibold, design: .monospaced))
-                .foregroundStyle(readout.axis == .hours ? Color.accentColor : Color.primary)
+                .font(.system(size: 22, weight: .semibold))
                 .padding(.leading, 8)
         }
         .background(
@@ -262,7 +272,7 @@ struct TimeScrubReadoutView: View {
         HStack(alignment: .bottom, spacing: 3) {
             ForEach(0..<24, id: \.self) { h in
                 Capsule()
-                    .fill(h == hour ? Color.accentColor : Color.secondary.opacity(h < 12 ? 0.25 : 0.45))
+                    .fill(h == hour ? Color.primary : Color.secondary.opacity(h < 12 ? 0.25 : 0.45))
                     .frame(width: 5, height: h == hour ? 18 : (h % 6 == 0 ? 12 : 8))
             }
         }
@@ -281,7 +291,8 @@ struct TimeWheel: View {
     let label: (Int) -> String
 
     static let rowHeight: CGFloat = 36
-    static let font = Font.system(size: 30, weight: .semibold, design: .monospaced)
+    /// Equal-width digits in the system font (whose zero has no slash).
+    static let font = Font.system(size: 30, weight: .semibold).monospacedDigit()
 
     var body: some View {
         ZStack {
@@ -290,7 +301,6 @@ struct TimeWheel: View {
                 let distance = abs(position)
                 Text(label(offset))
                     .font(Self.font)
-                    .foregroundStyle(offset == 0 && active ? Color.accentColor : Color.primary)
                     .opacity(distance <= 1 ? 1 - 0.55 * distance : max(0, 0.45 - 0.27 * (distance - 1)))
                     .scaleEffect(x: 1, y: max(0.5, 1 - 0.18 * distance))
                     // Rows beyond the neighbors bunch up a little, like a drum's curve.

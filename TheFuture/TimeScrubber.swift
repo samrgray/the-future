@@ -95,7 +95,7 @@ struct TimeScrubber {
         axis == .hours ? hourTravel - hourTravel.rounded() : 0
     }
 
-    /// How far the minute wheel sits toward the next step, from -1 to 1 (positive is toward later).
+    /// How far the minute wheel sits between rows, from -0.5 to 0.5 (positive is toward later).
     var minuteFraction: Double {
         axis == .minutes ? Double(pending / stepPoints) : 0
     }
@@ -187,8 +187,11 @@ struct TimeScrubber {
     }
 
     private mutating func moveMinutes(by dy: CGFloat) {
+        // Like the hours, the value changes halfway between rows, so the minute
+        // in the middle is always the one closest to the wheel's center, and
+        // resting into single minutes keeps the one you see there.
         pending += dy
-        while abs(pending) >= stepPoints {
+        while abs(pending) > stepPoints / 2 {
             let direction = pending > 0 ? 1 : -1
             pending -= CGFloat(direction) * stepPoints
             minute = Self.minute(after: minute, step: stepMinutes, direction: direction)
