@@ -16,6 +16,8 @@ struct MonthScrollView: View {
     @State private var selectedEvent: CalendarEvent?
     @State private var selectedDay: DaySelection?
     @State private var menuOpen = false
+    @State private var menuDragX: CGFloat = 0
+    @State private var menuDragIsHorizontal: Bool?
     @State private var newEventDay: DaySelection?
 
     private static let heightKey = "weekRowHeight"
@@ -38,43 +40,73 @@ struct MonthScrollView: View {
 
     var body: some View {
         GeometryReader { geo in
-            ZStack(alignment: .leading) {
+            let width = menuWidth(for: geo.size.width)
+            let shown = menuOffset(width: width)
+
+            ZStack(alignment: .topLeading) {
+                SettingsView(onClose: { setMenu(open: false) })
+                    .environmentObject(store)
+                    .environmentObject(auth)
+                    .frame(width: width)
+                    .frame(maxHeight: .infinity)
+                    .background(Color(.systemGroupedBackground).ignoresSafeArea())
+                    .offset(x: shown - width)
+                    .accessibilityHidden(!menuOpen)
+                    .simultaneousGesture(menuDrag(width: width))
+
                 calendarView
-                    // Swipe right anywhere on the calendar to open the menu.
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 25).onEnded { value in
-                            let dx = value.translation.width, dy = value.translation.height
-                            if dx > 70, dx > abs(dy) * 1.5 { setMenu(open: true) }
+                    .frame(width: geo.size.width)
+                    .overlay {
+                        // While the menu is open, the calendar only takes a tap or drag to close it.
+                        if menuOpen || shown > 0 {
+                            Color.black.opacity(0.25 * shown / width)
+                                .ignoresSafeArea()
+                                .contentShape(Rectangle())
+                                .onTapGesture { setMenu(open: false) }
                         }
-                    )
-
-                if menuOpen {
-                    Color.black.opacity(0.35)
-                        .ignoresSafeArea()
-                        .onTapGesture { setMenu(open: false) }
-                        .transition(.opacity)
-                        .zIndex(1)
-
-                    SettingsView(onClose: { setMenu(open: false) })
-                        .environmentObject(store)
-                        .environmentObject(auth)
-                        .frame(width: min(340, geo.size.width * 0.85))
-                        .frame(maxHeight: .infinity)
-                        .background(Color(.systemGroupedBackground).ignoresSafeArea())
-                        .gesture(
-                            DragGesture(minimumDistance: 25).onEnded { value in
-                                if value.translation.width < -60 { setMenu(open: false) }
-                            }
-                        )
-                        .transition(.move(edge: .leading))
-                        .zIndex(2)
-                }
+                    }
+                    .offset(x: shown)
+                    .simultaneousGesture(menuDrag(width: width))
             }
         }
     }
 
+    private func menuWidth(for screenWidth: CGFloat) -> CGFloat {
+        min(290, screenWidth * 0.72)
+    }
+
+    /// How far the menu is pulled out, following the finger during a drag.
+    private func menuOffset(width: CGFloat) -> CGFloat {
+        min(max((menuOpen ? width : 0) + menuDragX, 0), width)
+    }
+
+    /// Drag right to pull the menu out, left to push it back. Only horizontal
+    /// drags count, so vertical scrolling and pinching are left alone.
+    private func menuDrag(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                if menuDragIsHorizontal == nil {
+                    menuDragIsHorizontal = abs(value.translation.width) > abs(value.translation.height) * 1.3
+                }
+                guard menuDragIsHorizontal == true else { return }
+                menuDragX = value.translation.width
+            }
+            .onEnded { value in
+                defer { menuDragIsHorizontal = nil }
+                guard menuDragIsHorizontal == true else { return }
+                let projected = (menuOpen ? width : 0) + value.predictedEndTranslation.width
+                withAnimation(.snappy) {
+                    menuOpen = projected > width / 2
+                    menuDragX = 0
+                }
+            }
+    }
+
     private func setMenu(open: Bool) {
-        withAnimation(.snappy) { menuOpen = open }
+        withAnimation(.snappy) {
+            menuOpen = open
+            menuDragX = 0
+        }
     }
 
     private var calendarView: some View {
