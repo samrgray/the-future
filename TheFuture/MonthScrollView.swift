@@ -15,7 +15,7 @@ struct MonthScrollView: View {
     @State private var topWeek: Date?
     @State private var selectedEvent: CalendarEvent?
     @State private var selectedDay: DaySelection?
-    @State private var showingCalendars = false
+    @State private var showingSettings = false
     @State private var newEventDay: DaySelection?
 
     private static let heightKey = "weekRowHeight"
@@ -80,11 +80,11 @@ struct MonthScrollView: View {
                         ProgressView()
                     }
                     Button {
-                        showingCalendars = true
+                        showingSettings = true
                     } label: {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
+                        Image(systemName: "gearshape")
                     }
-                    .accessibilityLabel("Calendars")
+                    .accessibilityLabel("Settings")
                     Button {
                         newEventDay = DaySelection(date: Date())
                     } label: {
@@ -117,8 +117,8 @@ struct MonthScrollView: View {
                         .environmentObject(store)
                 }
             }
-            .sheet(isPresented: $showingCalendars) {
-                CalendarsView()
+            .sheet(isPresented: $showingSettings) {
+                SettingsView()
                     .environmentObject(store)
                     .environmentObject(auth)
             }

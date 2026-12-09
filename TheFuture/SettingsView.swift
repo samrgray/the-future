@@ -1,13 +1,38 @@
 import SwiftUI
 
-struct CalendarsView: View {
+/// Sync, calendar visibility and sign-out.
+struct SettingsView: View {
     @EnvironmentObject private var store: EventStore
     @EnvironmentObject private var auth: GoogleAuth
     @Environment(\.dismiss) private var dismiss
+    @State private var syncing = false
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Button {
+                        Task {
+                            syncing = true
+                            await store.refresh(force: true)
+                            syncing = false
+                        }
+                    } label: {
+                        HStack {
+                            Label("Sync with Google Calendar", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            if syncing { ProgressView() }
+                        }
+                    }
+                    .disabled(syncing)
+                } footer: {
+                    if let message = store.errorMessage {
+                        Text(message)
+                    } else if let last = store.lastSynced {
+                        Text("Last synced \(last.formatted(.relative(presentation: .named))).")
+                    }
+                }
+
                 Section("Calendars") {
                     ForEach(store.calendars) { calendar in
                         Toggle(isOn: binding(for: calendar)) {
@@ -30,7 +55,7 @@ struct CalendarsView: View {
                     }
                 }
             }
-            .navigationTitle("Calendars")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

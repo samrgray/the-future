@@ -10,6 +10,10 @@ final class EventStore: ObservableObject {
     @Published private(set) var eventsByWeek: [Date: [CalendarEvent]] = [:]
     @Published private(set) var isLoading = false
     @Published var errorMessage: String?
+    /// When events last came back from Google without errors.
+    @Published private(set) var lastSynced: Date? {
+        didSet { UserDefaults.standard.set(lastSynced, forKey: Keys.lastSynced) }
+    }
     @Published var hiddenCalendarIDs: Set<String> {
         didSet { UserDefaults.standard.set(Array(hiddenCalendarIDs), forKey: Keys.hidden) }
     }
@@ -17,6 +21,7 @@ final class EventStore: ObservableObject {
     private enum Keys {
         static let hidden = "hiddenCalendarIDs"
         static let hiddenInitialized = "hiddenCalendarIDsInitialized"
+        static let lastSynced = "lastSynced"
     }
 
     private let api: GoogleCalendarAPI
@@ -38,6 +43,7 @@ final class EventStore: ObservableObject {
     init(api: GoogleCalendarAPI) {
         self.api = api
         hiddenCalendarIDs = Set(UserDefaults.standard.stringArray(forKey: Keys.hidden) ?? [])
+        lastSynced = UserDefaults.standard.object(forKey: Keys.lastSynced) as? Date
         loadCache()
     }
 
@@ -251,6 +257,7 @@ final class EventStore: ObservableObject {
         chunks = [:]
         freshChunks = []
         localEdits = []
+        lastSynced = nil
         eventsByWeek = [:]
         palette = [:]
         calendarsLoaded = false
@@ -345,7 +352,10 @@ final class EventStore: ObservableObject {
             }
         }
         chunks[key] = events
-        if failed.isEmpty { freshChunks.insert(key) }
+        if failed.isEmpty {
+            freshChunks.insert(key)
+            lastSynced = Date()
+        }
         rebuildIndex()
         saveCache()
     }
