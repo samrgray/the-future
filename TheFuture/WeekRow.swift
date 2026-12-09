@@ -179,8 +179,9 @@ struct WeekRow: View {
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)
-                        .frame(width: colWidth - 4, height: gap)
-                        .offset(x: CGFloat(col) * colWidth + 2)
+                        // Left-aligned with the day numbers below.
+                        .frame(width: colWidth - 6, height: gap, alignment: .leading)
+                        .offset(x: CGFloat(col) * colWidth + 4)
                         .allowsHitTesting(false)
                 }
 
@@ -197,7 +198,8 @@ struct WeekRow: View {
 
                 ForEach(0..<7, id: \.self) { i in
                     dayLabel(i)
-                        .frame(width: colWidth, height: RowMetrics.header)
+                        .padding(.leading, 4)
+                        .frame(width: colWidth, height: RowMetrics.header, alignment: .leading)
                         .offset(x: CGFloat(i) * colWidth, y: dropY(i))
                         .allowsHitTesting(false)
                 }
@@ -308,7 +310,6 @@ struct WeekRow: View {
             .font(.system(size: 12, weight: isToday || number == 1 ? .semibold : .regular))
             .monospacedDigit()
             .foregroundStyle(isToday ? Color.white : Color.primary)
-            .frame(minWidth: 20, minHeight: 18)
     }
 
     @ViewBuilder
@@ -330,17 +331,12 @@ struct WeekRow: View {
                             .fill(event.selfDeclined ? Color.faded(bg, by: 0.6) : bg)
                     )
             } else {
-                HStack(spacing: 3) {
-                    Capsule()
-                        .fill(event.selfDeclined ? Color.faded(bg, by: 0.6) : bg)
-                        .frame(width: 3)
-                        .padding(.vertical, 2)
-                    Text(event.title)
-                        .font(.system(size: fontSize))
-                        .foregroundStyle(event.selfDeclined ? Color.dimmedText : Color.primary)
-                }
-                .padding(.horizontal, 2)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                // Timed events: no bar, just the title in the calendar's color.
+                Text(event.title)
+                    .font(.system(size: fontSize))
+                    .foregroundStyle(event.selfDeclined ? Color.dimmedText : bg)
+                    .padding(.horizontal, 2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
         }
         .lineLimit(1)
