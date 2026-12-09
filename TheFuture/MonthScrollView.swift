@@ -40,6 +40,7 @@ struct MonthScrollView: View {
     @State private var viewportFrame: CGRect = .zero
     /// How much of the bottom of the scroll view sits under the bottom bar.
     @State private var viewportBottomInset: CGFloat = 0
+    @State private var scrollProxy: ScrollViewProxy?
     @State private var screenHeight: CGFloat = 0
 
     private static let heightKey = "weekRowHeight"
@@ -189,7 +190,10 @@ struct MonthScrollView: View {
                     // Lock vertical scrolling once a drag reads as sideways, and while the menu is out.
                     .scrollDisabled(menuDragIsHorizontal == true || menuOpen)
                     .refreshable { await store.refresh(force: true) }
-                    .onAppear { proxy.scrollTo(todayAnchor, anchor: .top) }
+                    .onAppear {
+                        scrollProxy = proxy
+                        proxy.scrollTo(todayAnchor, anchor: .top)
+                    }
                 }
             }
             // The bar with the title and buttons sits at the bottom, within thumb reach.
@@ -300,27 +304,51 @@ struct MonthScrollView: View {
         if let ended = holdEndedAt, Date().timeIntervalSince(ended) < 0.4 { return }
         if pane == nil {
             paneDetent = .medium
-            revealAbovePane(week)
+            revealAbovePane(content, week: week)
         }
         pane = content
     }
 
-    /// If the tapped week would end up under the half-height pane, scroll the month up
-    /// as the pane opens so the week sits just above it. Snaps to a row's top edge, like
-    /// a normal scroll.
-    private func revealAbovePane(_ week: Date) {
-        guard let tapped = rowFrames.byWeek[week], screenHeight > 0, viewportFrame.height > 0 else { return }
+    /// If the tapped day would end up under the half-height pane, scroll the month up
+    /// as the pane opens, just far enough that the day's cell sits right above the pane.
+    private func revealAbovePane(_ content: PaneContent, week: Date) {
+        guard let tapped = rowFrames.byWeek[week], let proxy = scrollProxy,
+              screenHeight > 0, viewportFrame.height > 0 else { return }
         // The medium detent covers about the bottom half of the screen.
         let paneTop = screenHeight / 2 - viewportFrame.minY - 8
-        let overlap = tapped.maxY - paneTop
-        guard overlap > 0 else { return }
+        let bottom = tapped.minY + cellBottom(in: tapped.height, week: week, day: tappedDay(content, week: week))
+        guard bottom > paneTop else { return }
 
-        // The first row far enough down that putting it at the top lifts the tapped week clear.
-        let rows = rowFrames.byWeek
-            .filter { $0.value.minY >= overlap && $0.value.minY <= tapped.minY }
-            .min { $0.value.minY < $1.value.minY }
-        let newTop = rows?.key ?? week
-        withAnimation(.snappy) { topWeek = newTop }
+        // Where the row's top should land, then the anchor that puts it there: scrollTo
+        // lines up the row's point at fraction a with the view's point at fraction a.
+        let newMinY = max(tapped.minY - (bottom - paneTop), 0)
+        let visible = visibleGridHeight
+        guard visible > tapped.height else {
+            withAnimation(.snappy) { proxy.scrollTo(week, anchor: .top) }
+            return
+        }
+        let a = min(newMinY / (visible - tapped.height), 1)
+        withAnimation(.snappy) { proxy.scrollTo(week, anchor: UnitPoint(x: 0.5, y: a)) }
+    }
+
+    /// The day the tap was on: the day itself, or for an event the last of its days in this week.
+    private func tappedDay(_ content: PaneContent, week: Date) -> Date {
+        switch content {
+        case .day(let date):
+            return date
+        case .event(let event):
+            let weekEnd = cal.date(byAdding: .day, value: 7, to: week) ?? week
+            let last = min(event.end.addingTimeInterval(-1), weekEnd.addingTimeInterval(-1))
+            return max(last, event.start, week)
+        }
+    }
+
+    /// How far down a day's cell ends within its row. In a week holding a 1st, the old
+    /// month's days stop a label gap short of the row's bottom.
+    private func cellBottom(in rowTotal: CGFloat, week: Date, day: Date) -> CGFloat {
+        let lastDay = cal.date(byAdding: .day, value: 6, to: week) ?? week
+        let sameMonth = cal.isDate(day, equalTo: lastDay, toGranularity: .month)
+        return sameMonth ? rowTotal : rowTotal - RowMetrics.monthGap(for: rowHeight)
     }
 
     /// Resize the rows so the month that fills most of the view, label gap included,
