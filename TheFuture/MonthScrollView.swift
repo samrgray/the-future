@@ -169,6 +169,7 @@ struct MonthScrollView: View {
                                     monthGap: RowMetrics.monthGap(for: rowHeight),
                                     colors: { store.colors(for: $0) },
                                     activeEventID: activeEventID,
+                                    selectedDay: selectedDay,
                                     onSelect: { show(.event($0), week: week) },
                                     onShowDay: { show(.day($0), week: week) },
                                     onHoldDay: { holdDay($0) },
@@ -341,6 +342,12 @@ struct MonthScrollView: View {
     private var activeEventID: String? {
         if case .event(let event) = pane { return event.id }
         return dayListEventID
+    }
+
+    /// The day whose list is open in the pane, outlined in the month.
+    private var selectedDay: Date? {
+        if case .day(let date) = pane { return date }
+        return nil
     }
 
     private var paneShown: Binding<Bool> {

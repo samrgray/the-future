@@ -105,6 +105,8 @@ struct WeekRow: View {
     let colors: (CalendarEvent) -> (background: Color, foreground: Color)
     /// The event whose details pane is open; drawn in an active state.
     var activeEventID: String? = nil
+    /// The day whose list is open in the pane; drawn with a white outline.
+    var selectedDay: Date? = nil
     let onSelect: (CalendarEvent) -> Void
     let onShowDay: (Date) -> Void
     /// A half-second hold anywhere in a day's column, events included.
@@ -224,6 +226,17 @@ struct WeekRow: View {
                     .allowsHitTesting(false)
                 }
 
+                // The day open in the pane: a 1px white outline around its whole cell.
+                if let s = selectedCol {
+                    let x0 = (CGFloat(s) * colWidth).rounded()
+                    let x1 = (CGFloat(s + 1) * colWidth).rounded()
+                    Rectangle()
+                        .strokeBorder(Color.white, lineWidth: 1 / displayScale)
+                        .frame(width: x1 - x0, height: height)
+                        .offset(x: x0, y: dropY(s))
+                        .allowsHitTesting(false)
+                }
+
                 // A bar running across the month change is drawn in two pieces, one per level.
                 ForEach(pieces(layout.visible)) { piece in
                     chip(piece.segment)
@@ -259,6 +272,12 @@ struct WeekRow: View {
     /// The column of a month's 1st, if this week holds one.
     private var firstOfMonthCol: Int? {
         (0..<7).first { cal.component(.day, from: day($0)) == 1 }
+    }
+
+    /// The column of the selected day, if this week holds it.
+    private var selectedCol: Int? {
+        guard let selectedDay else { return nil }
+        return (0..<7).first { cal.isDate(day($0), inSameDayAs: selectedDay) }
     }
 
     /// The column of today, if this week holds it.
@@ -323,7 +342,19 @@ struct WeekRow: View {
         let active = event.id == activeEventID
 
         Group {
-            if segment.isBar {
+            if active {
+                // Selected (details open), all-day or timed: the calendar's color as text,
+                // on a tint of it.
+                Text(event.title)
+                    .font(.system(size: fontSize, weight: segment.isBar ? .semibold : .regular))
+                    .foregroundStyle(bg)
+                    .padding(.horizontal, segment.isBar ? 4 : 2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(bg.opacity(0.22))
+                    )
+            } else if segment.isBar {
                 Text(event.title)
                     .font(.system(size: fontSize, weight: .semibold))
                     .foregroundStyle(event.selfDeclined ? Color.dimmedText : fg)
@@ -333,27 +364,13 @@ struct WeekRow: View {
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(event.selfDeclined ? Color.faded(bg, by: 0.6) : bg)
                     )
-                    // Active: a ring in the text color around the filled bar.
-                    .overlay {
-                        if active {
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .strokeBorder(Color.primary, lineWidth: 1.5)
-                        }
-                    }
             } else {
                 // Timed events: no bar, just the title in the calendar's color.
-                // Active: filled in the calendar's color, like an all-day bar.
                 Text(event.title)
-                    .font(.system(size: fontSize, weight: active ? .semibold : .regular))
-                    .foregroundStyle(active ? fg : event.selfDeclined ? Color.dimmedText : bg)
+                    .font(.system(size: fontSize))
+                    .foregroundStyle(event.selfDeclined ? Color.dimmedText : bg)
                     .padding(.horizontal, 2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .background {
-                        if active {
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(event.selfDeclined ? Color.faded(bg, by: 0.6) : bg)
-                        }
-                    }
             }
         }
         .lineLimit(1)
