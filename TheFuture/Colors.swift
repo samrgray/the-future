@@ -51,4 +51,8 @@ extension Color {
     static let alternateMonth = Color.faded(.label, by: 0.955)
     static let gridLine = Color.faded(.label, by: 0.85)
     static let dimmedText = Color.faded(.label, by: 0.5)
+    /// Side menu background: a step darker (light mode) or lighter (dark mode)
+    /// than both month shades, so the menu reads as its own surface.
+    static let menuBackground = Color.faded(.label, by: 0.9)
+    static let menuDivider = Color.faded(.label, by: 0.8)
 }

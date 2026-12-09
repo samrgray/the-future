@@ -76,7 +76,7 @@ struct MonthScrollView: View {
                     .environmentObject(auth)
                     .frame(width: width)
                     .frame(maxHeight: .infinity)
-                    .background(Color(.systemGroupedBackground).ignoresSafeArea())
+                    .background(Color.menuBackground.ignoresSafeArea())
                     .offset(x: shown - width)
                     .accessibilityHidden(!menuOpen)
                     .simultaneousGesture(menuDrag(width: width))

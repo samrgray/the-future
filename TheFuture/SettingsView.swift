@@ -9,91 +9,220 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    Button {
-                        Task {
-                            syncing = true
-                            await store.refresh(force: true)
-                            syncing = false
-                        }
-                    } label: {
-                        HStack {
-                            Label("Sync with Google Calendar", systemImage: "arrow.triangle.2.circlepath")
-                            Spacer()
-                            if syncing { ProgressView() }
-                        }
-                    }
-                    .disabled(syncing)
-                    if !store.syncReport.isEmpty {
-                        NavigationLink("Sync details") {
-                            ScrollView {
-                                Text(store.syncReport.joined(separator: "\n"))
-                                    .font(.caption.monospaced())
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding()
+            VStack(spacing: 0) {
+                header
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        sectionLabel("Sync")
+                        syncRow
+                        if !store.syncReport.isEmpty {
+                            NavigationLink {
+                                syncDetails
+                            } label: {
+                                MenuRow(icon: "list.bullet.rectangle", title: "Sync details", chevron: true)
                             }
-                            .navigationTitle("Sync details")
-                            .navigationBarTitleDisplayMode(.inline)
+                            .buttonStyle(MenuRowStyle())
                         }
-                    }
-                } footer: {
-                    if let message = store.errorMessage {
-                        Text(message)
-                    } else if let last = store.lastSynced {
-                        Text("Last synced \(last.formatted(.relative(presentation: .named))).")
-                    }
-                }
+                        syncStatus
 
-
-                Section("Calendars") {
-                    ForEach(store.calendars) { calendar in
-                        Toggle(isOn: binding(for: calendar)) {
-                            HStack(spacing: 10) {
-                                Circle()
-                                    .fill(Color(hex: calendar.backgroundHex))
-                                    .frame(width: 10, height: 10)
-                                Text(calendar.name)
-                            }
+                        sectionLabel("Calendars")
+                        ForEach(store.calendars) { calendar in
+                            calendarRow(calendar)
                         }
-                        .tint(Color(hex: calendar.backgroundHex))
-                    }
-                }
 
-                Section {
-                    Button("Sign out of Google", role: .destructive) {
-                        store.clear()
-                        auth.signOut()
-                        onClose()
+                        Rectangle()
+                            .fill(Color.menuDivider)
+                            .frame(height: 0.5)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 18)
+                            .padding(.bottom, 6)
+
+                        Button {
+                            store.clear()
+                            auth.signOut()
+                            onClose()
+                        } label: {
+                            MenuRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign out of Google", tint: .red)
+                        }
+                        .buttonStyle(MenuRowStyle())
                     }
+                    .padding(.bottom, 24)
                 }
+                .scrollIndicators(.hidden)
             }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        onClose()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel("Close menu")
-                }
-            }
+            .background(Color.menuBackground.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
 
-    private func binding(for calendar: GCalendar) -> Binding<Bool> {
-        Binding(
-            get: { !store.hiddenCalendarIDs.contains(calendar.id) },
-            set: { show in
-                if show {
-                    store.hiddenCalendarIDs.remove(calendar.id)
-                } else {
-                    store.hiddenCalendarIDs.insert(calendar.id)
-                }
+    private var header: some View {
+        HStack {
+            Text("Settings")
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+            Spacer()
+            Button {
+                onClose()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Color.menuDivider.opacity(0.6), in: Circle())
             }
-        )
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close menu")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+    }
+
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(0.6)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 4)
+    }
+
+    private var syncRow: some View {
+        Button {
+            Task {
+                syncing = true
+                await store.refresh(force: true)
+                syncing = false
+            }
+        } label: {
+            MenuRow(icon: "arrow.triangle.2.circlepath", title: "Sync with Google Calendar", busy: syncing)
+        }
+        .buttonStyle(MenuRowStyle())
+        .disabled(syncing)
+    }
+
+    @ViewBuilder
+    private var syncStatus: some View {
+        if let message = store.errorMessage {
+            statusText(message).foregroundStyle(.red)
+        } else if let last = store.lastSynced {
+            statusText("Last synced \(last.formatted(.relative(presentation: .named))).")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func statusText(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .padding(.leading, 44)
+            .padding(.trailing, 16)
+            .padding(.top, 2)
+    }
+
+    private func calendarRow(_ calendar: GCalendar) -> some View {
+        let shown = !store.hiddenCalendarIDs.contains(calendar.id)
+        let color = Color(hex: calendar.backgroundHex)
+        return Button {
+            if shown {
+                store.hiddenCalendarIDs.insert(calendar.id)
+            } else {
+                store.hiddenCalendarIDs.remove(calendar.id)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                CalendarCheckbox(checked: shown, color: color, checkColor: Color(hex: calendar.foregroundHex))
+                    .frame(width: 24)
+                Text(calendar.name)
+                    .font(.system(size: 15))
+                    .foregroundStyle(shown ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 34)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MenuRowStyle())
+        .accessibilityLabel(calendar.name)
+        .accessibilityValue(shown ? "Shown" : "Hidden")
+        .accessibilityAddTraits(shown ? .isSelected : [])
+    }
+
+    private var syncDetails: some View {
+        ScrollView {
+            Text(store.syncReport.joined(separator: "\n"))
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+        }
+        .background(Color.menuBackground.ignoresSafeArea())
+        .navigationTitle("Sync details")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+    }
+}
+
+/// A compact icon-and-title row for the side menu.
+private struct MenuRow: View {
+    let icon: String
+    let title: String
+    var tint: Color = .primary
+    var busy = false
+    var chevron = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(tint == .primary ? Color.accentColor : tint)
+                .frame(width: 24)
+            Text(title)
+                .font(.system(size: 15))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if busy {
+                ProgressView().controlSize(.small)
+            } else if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 36)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Highlights a menu row while it's pressed.
+private struct MenuRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? Color.menuDivider.opacity(0.7) : Color.clear)
+    }
+}
+
+/// A rounded checkbox in the calendar's own color.
+private struct CalendarCheckbox: View {
+    let checked: Bool
+    let color: Color
+    let checkColor: Color
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(checked ? color : Color.clear)
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(color, lineWidth: 2)
+            if checked {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(checkColor)
+            }
+        }
+        .frame(width: 18, height: 18)
+        .animation(.snappy(duration: 0.15), value: checked)
     }
 }
