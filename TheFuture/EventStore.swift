@@ -31,6 +31,9 @@ final class EventStore: ObservableObject {
     private var calendarsLoaded = false
     private var lastRefresh = Date.distantPast
     private var anchor = Date()
+    /// Recent creates, edits and deletes, replayed over any fetch that started
+    /// before them so a slow response can't undo them.
+    private var localEdits: [(at: Date, oldID: String?, event: CalendarEvent?)] = []
 
     init(api: GoogleCalendarAPI) {
         self.api = api
@@ -200,6 +203,9 @@ final class EventStore: ObservableObject {
 
     /// Swaps an event in the local chunks without waiting for a refetch.
     private func replace(oldID: String?, with event: CalendarEvent?) {
+        let now = Date()
+        localEdits.removeAll { now.timeIntervalSince($0.at) > 600 }
+        localEdits.append((at: now, oldID: oldID, event: event))
         if let oldID {
             for key in chunks.keys {
                 chunks[key]?.removeAll { $0.id == oldID }
@@ -244,6 +250,7 @@ final class EventStore: ObservableObject {
         calendars = []
         chunks = [:]
         freshChunks = []
+        localEdits = []
         eventsByWeek = [:]
         palette = [:]
         calendarsLoaded = false
@@ -291,6 +298,7 @@ final class EventStore: ObservableObject {
         defer { inFlight.remove(key) }
 
         let (start, end) = chunkRange(key)
+        let startedAt = Date()
         let api = api
         let palette = palette
         let calendarIDs = calendars.map(\.id)
@@ -328,6 +336,14 @@ final class EventStore: ObservableObject {
         }
         // Keep cached events for any calendar that failed this time.
         events += (chunks[key] ?? []).filter { failed.contains($0.calendarID) }
+        // Re-apply anything saved in the app while this fetch was in flight.
+        for edit in localEdits where edit.at >= startedAt {
+            let ids = Set([edit.oldID, edit.event?.id].compactMap { $0 })
+            events.removeAll { ids.contains($0.id) }
+            if let event = edit.event, chunkKey(event.start) <= key, key <= chunkKey(event.lastMoment) {
+                events.append(event)
+            }
+        }
         chunks[key] = events
         if failed.isEmpty { freshChunks.insert(key) }
         rebuildIndex()
@@ -382,6 +398,8 @@ final class EventStore: ObservableObject {
         var chunks: [Int: [CalendarEvent]]
     }
 
+    private static let cacheQueue = DispatchQueue(label: "EventStore.cache", qos: .utility)
+
     private static var cacheURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("google-calendar-cache.json")
@@ -399,10 +417,11 @@ final class EventStore: ObservableObject {
     }
 
     private func saveCache() {
-        let data = try? JSONEncoder().encode(Cache(calendars: calendars, palette: palette, chunks: chunks))
+        guard let data = try? JSONEncoder().encode(Cache(calendars: calendars, palette: palette, chunks: chunks)) else { return }
         let url = Self.cacheURL
-        Task.detached(priority: .utility) {
-            try? data?.write(to: url, options: .atomic)
+        // A serial queue, so an older snapshot can never land after a newer one.
+        Self.cacheQueue.async {
+            try? data.write(to: url, options: .atomic)
         }
     }
 }

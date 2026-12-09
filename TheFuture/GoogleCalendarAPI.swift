@@ -17,6 +17,15 @@ struct GoogleCalendarAPI: Sendable {
 
     private static let base = "https://www.googleapis.com/calendar/v3"
 
+    /// No HTTP cache. Each chunk is always the same URL, so URLSession.shared's cache
+    /// could hand back an old copy of it, without the events added since.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
     func calendars() async throws -> [GCalendar] {
         var result: [GCalendar] = []
         var pageToken: String?
@@ -140,6 +149,7 @@ struct GoogleCalendarAPI: Sendable {
 
         var req = URLRequest(url: comps.url!)
         req.httpMethod = method
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         let token = try await auth.accessToken()
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
@@ -147,7 +157,7 @@ struct GoogleCalendarAPI: Sendable {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
 
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await Self.session.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 && retry {
             await auth.invalidateAccessToken()
