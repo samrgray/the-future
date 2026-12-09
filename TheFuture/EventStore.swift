@@ -70,6 +70,75 @@ final class EventStore: ObservableObject {
         return (.accentColor, .white)
     }
 
+    /// Calendars the user can add events to.
+    var writableCalendars: [GCalendar] { calendars.filter(\.canEdit) }
+
+    var defaultCalendarID: String? {
+        writableCalendars.first(where: \.isPrimary)?.id ?? writableCalendars.first?.id
+    }
+
+    func canEdit(_ event: CalendarEvent) -> Bool {
+        calendarsByID[event.calendarID]?.canEdit == true && event.canModify != false
+    }
+
+    // MARK: - Writing
+
+    /// Creates the event, or saves changes to `original`. Updates the month view
+    /// straight away with what Google returns.
+    func save(_ draft: EventDraft, original: CalendarEvent?, originalDraft: EventDraft?) async throws -> CalendarEvent {
+        guard let original, let originalDraft else {
+            let created = try await api.insert(calendarID: draft.calendarID, body: draft.payload(comparedTo: nil), palette: palette)
+            replace(oldID: nil, with: created)
+            return created
+        }
+
+        var saved = original
+        var fieldsOnly = draft
+        fieldsOnly.calendarID = originalDraft.calendarID
+        if fieldsOnly != originalDraft {
+            saved = try await api.update(
+                calendarID: original.calendarID,
+                eventID: original.eventID,
+                body: draft.payload(comparedTo: originalDraft),
+                palette: palette
+            )
+        }
+        if draft.calendarID != original.calendarID {
+            saved = try await api.move(
+                calendarID: original.calendarID,
+                eventID: original.eventID,
+                to: draft.calendarID,
+                palette: palette
+            )
+        }
+        replace(oldID: original.id, with: saved)
+        return saved
+    }
+
+    func delete(_ event: CalendarEvent) async throws {
+        try await api.delete(calendarID: event.calendarID, eventID: event.eventID)
+        replace(oldID: event.id, with: nil)
+    }
+
+    /// Swaps an event in the local chunks without waiting for a refetch.
+    private func replace(oldID: String?, with event: CalendarEvent?) {
+        if let oldID {
+            for key in chunks.keys {
+                chunks[key]?.removeAll { $0.id == oldID }
+            }
+        }
+        if let event {
+            let first = chunkKey(event.start)
+            let last = chunkKey(event.lastMoment)
+            for key in first...max(first, last) {
+                // A chunk that wasn't loaded yet still gets fetched later, since it isn't fresh.
+                chunks[key, default: []].append(event)
+            }
+        }
+        rebuildIndex()
+        saveCache()
+    }
+
     // MARK: - Loading
 
     func start() async {

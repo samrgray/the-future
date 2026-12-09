@@ -5,6 +5,7 @@ struct DayEventsView: View {
     let date: Date
 
     @EnvironmentObject private var store: EventStore
+    @State private var adding = false
 
     var body: some View {
         NavigationStack {
@@ -38,6 +39,23 @@ struct DayEventsView: View {
             .listStyle(.plain)
             .navigationTitle(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        adding = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("New event")
+                    .disabled(store.defaultCalendarID == nil)
+                }
+            }
+            .sheet(isPresented: $adding) {
+                if let calendarID = store.defaultCalendarID {
+                    EventEditorView(newOn: date, calendarID: calendarID)
+                        .environmentObject(store)
+                }
+            }
         }
     }
 }

@@ -7,6 +7,10 @@ struct GCalendar: Codable, Identifiable, Hashable, Sendable {
     let foregroundHex: String
     let isPrimary: Bool
     let selectedInGoogle: Bool
+    /// "owner", "writer", "reader" or "freeBusyReader". Optional so older caches still decode.
+    let accessRole: String?
+
+    var canEdit: Bool { accessRole == "owner" || accessRole == "writer" }
 }
 
 struct Attendee: Codable, Hashable, Sendable {
@@ -37,6 +41,13 @@ struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
     let attendees: [Attendee]
     let organizer: String?
     let selfDeclined: Bool
+    /// One occurrence of a repeating event. Optional so older caches still decode.
+    let isRecurring: Bool?
+    /// False for invitations whose details only the organizer can change.
+    let canModify: Bool?
+
+    /// Google's own event ID, without the calendar prefix.
+    var eventID: String { String(id.dropFirst(calendarID.count + 1)) }
 
     /// The last instant the event occupies, for working out which days it covers.
     var lastMoment: Date { end > start ? end.addingTimeInterval(-1) : start }

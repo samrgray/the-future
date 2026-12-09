@@ -5,6 +5,7 @@ enum APIError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .http(0, let body): body
         case .http(let code, let body): "Google Calendar returned \(code): \(body.prefix(200))"
         }
     }
@@ -30,7 +31,8 @@ struct GoogleCalendarAPI: Sendable {
                     backgroundHex: item.backgroundColor ?? "#4285f4",
                     foregroundHex: item.foregroundColor ?? "#ffffff",
                     isPrimary: item.primary ?? false,
-                    selectedInGoogle: item.selected ?? false
+                    selectedInGoogle: item.selected ?? false,
+                    accessRole: item.accessRole
                 ))
             }
             pageToken = page.nextPageToken
@@ -47,12 +49,20 @@ struct GoogleCalendarAPI: Sendable {
         return response.event ?? [:]
     }
 
+    private static func encode(_ component: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~@")
+        return component.addingPercentEncoding(withAllowedCharacters: allowed) ?? component
+    }
+
+    private static func eventsPath(_ calendarID: String) -> String {
+        "/calendars/\(encode(calendarID))/events"
+    }
+
     /// Events overlapping [from, to), with recurring events expanded into instances.
     func events(calendarID: String, from: Date, to: Date, palette: [String: EventColor]) async throws -> [CalendarEvent] {
         let iso = ISO8601DateFormatter()
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~@")
-        let path = "/calendars/\(calendarID.addingPercentEncoding(withAllowedCharacters: allowed) ?? calendarID)/events"
+        let path = Self.eventsPath(calendarID)
 
         var result: [CalendarEvent] = []
         var pageToken: String?
@@ -71,27 +81,86 @@ struct GoogleCalendarAPI: Sendable {
         return result
     }
 
+    // MARK: - Writing
+
+    /// `body` is a JSON event resource (see EventDraft.payload).
+    func insert(calendarID: String, body: Data, palette: [String: EventColor]) async throws -> CalendarEvent {
+        let e: APIEvent = try await send("POST", Self.eventsPath(calendarID), body: body)
+        return try Self.require(Self.makeEvent(e, calendarID: calendarID, palette: palette))
+    }
+
+    /// PATCH: only the fields in `body` change.
+    func update(calendarID: String, eventID: String, body: Data, palette: [String: EventColor]) async throws -> CalendarEvent {
+        let path = Self.eventsPath(calendarID) + "/" + Self.encode(eventID)
+        let e: APIEvent = try await send("PATCH", path, body: body)
+        return try Self.require(Self.makeEvent(e, calendarID: calendarID, palette: palette))
+    }
+
+    func move(calendarID: String, eventID: String, to destination: String, palette: [String: EventColor]) async throws -> CalendarEvent {
+        let path = Self.eventsPath(calendarID) + "/" + Self.encode(eventID) + "/move"
+        let e: APIEvent = try await send("POST", path, query: [URLQueryItem(name: "destination", value: destination)])
+        return try Self.require(Self.makeEvent(e, calendarID: destination, palette: palette))
+    }
+
+    func delete(calendarID: String, eventID: String) async throws {
+        let path = Self.eventsPath(calendarID) + "/" + Self.encode(eventID)
+        do {
+            _ = try await data("DELETE", path, query: [], body: nil)
+        } catch APIError.http(410, _) {
+            // Already deleted.
+        }
+    }
+
+    private static func require(_ event: CalendarEvent?) throws -> CalendarEvent {
+        guard let event else { throw APIError.http(0, "Google returned an event the app couldn’t read.") }
+        return event
+    }
+
     // MARK: - Request
 
-    private func get<T: Decodable>(_ path: String, query: [URLQueryItem], retry: Bool = true) async throws -> T {
+    private func get<T: Decodable>(_ path: String, query: [URLQueryItem]) async throws -> T {
+        try await send("GET", path, query: query)
+    }
+
+    private func send<T: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> T {
+        let data = try await data(method, path, query: query, body: body)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func data(_ method: String, _ path: String, query: [URLQueryItem], body: Data?, retry: Bool = true) async throws -> Data {
         var comps = URLComponents(string: Self.base)!
         comps.percentEncodedPath += path
         comps.queryItems = query.isEmpty ? nil : query
 
         var req = URLRequest(url: comps.url!)
+        req.httpMethod = method
         let token = try await auth.accessToken()
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
 
         let (data, response) = try await URLSession.shared.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 && retry {
             await auth.invalidateAccessToken()
-            return try await get(path, query: query, retry: false)
+            return try await self.data(method, path, query: query, body: body, retry: false)
         }
         guard (200..<300).contains(status) else {
-            throw APIError.http(status, String(decoding: data, as: UTF8.self))
+            throw APIError.http(status, Self.message(from: data))
         }
-        return try JSONDecoder().decode(T.self, from: data)
+        return data
+    }
+
+    /// Google's error message, if the body has one.
+    private static func message(from data: Data) -> String {
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let error = json["error"] as? [String: Any],
+           let message = error["message"] as? String {
+            return message
+        }
+        return String(decoding: data, as: UTF8.self)
     }
 
     // MARK: - Mapping
@@ -153,7 +222,10 @@ struct GoogleCalendarAPI: Sendable {
             foregroundHex: color?.foreground,
             attendees: attendees,
             organizer: e.organizer?.displayName ?? e.organizer?.email,
-            selfDeclined: attendees.contains { $0.isSelf && $0.response == "declined" }
+            selfDeclined: attendees.contains { $0.isSelf && $0.response == "declined" },
+            isRecurring: e.recurringEventId != nil,
+            // Google marks the organizer with self: true when it’s the calendar this copy is on.
+            canModify: e.organizer == nil || e.organizer?.isSelf == true || e.guestsCanModify == true
         )
     }
 }
@@ -175,6 +247,7 @@ private struct CalendarListItem: Decodable {
     let selected: Bool?
     let hidden: Bool?
     let deleted: Bool?
+    let accessRole: String?
 }
 
 private struct ColorsResponse: Decodable {
@@ -200,6 +273,8 @@ private struct APIEvent: Decodable {
     let attendees: [APIAttendee]?
     let organizer: APIPerson?
     let conferenceData: APIConference?
+    let recurringEventId: String?
+    let guestsCanModify: Bool?
 }
 
 private struct APIDate: Decodable {
@@ -224,6 +299,12 @@ private struct APIAttendee: Decodable {
 private struct APIPerson: Decodable {
     let email: String?
     let displayName: String?
+    let isSelf: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case email, displayName
+        case isSelf = "self"
+    }
 }
 
 private struct APIConference: Decodable {

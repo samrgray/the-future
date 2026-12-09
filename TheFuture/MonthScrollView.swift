@@ -16,6 +16,7 @@ struct MonthScrollView: View {
     @State private var selectedEvent: CalendarEvent?
     @State private var selectedDay: DaySelection?
     @State private var showingCalendars = false
+    @State private var newEventDay: DaySelection?
 
     private static let heightKey = "weekRowHeight"
     private let weeks: [Date]
@@ -58,6 +59,8 @@ struct MonthScrollView: View {
                         }
                         .scrollTargetLayout()
                     }
+                    // Snap so a week row's top edge always lands at the top.
+                    .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
                     .scrollPosition(id: $topWeek, anchor: .top)
                     .gesture(pinch)
                     .refreshable { await store.refresh(force: true) }
@@ -82,6 +85,13 @@ struct MonthScrollView: View {
                         Image(systemName: "line.3.horizontal.decrease.circle")
                     }
                     .accessibilityLabel("Calendars")
+                    Button {
+                        newEventDay = DaySelection(date: Date())
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("New event")
+                    .disabled(store.defaultCalendarID == nil)
                 }
             }
             .overlay(alignment: .bottom) { errorBanner }
@@ -100,6 +110,12 @@ struct MonthScrollView: View {
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
                     .environmentObject(store)
+            }
+            .sheet(item: $newEventDay) { day in
+                if let calendarID = store.defaultCalendarID {
+                    EventEditorView(newOn: day.date, calendarID: calendarID)
+                        .environmentObject(store)
+                }
             }
             .sheet(isPresented: $showingCalendars) {
                 CalendarsView()

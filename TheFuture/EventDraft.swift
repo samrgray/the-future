@@ -1,0 +1,161 @@
+import Foundation
+
+/// The editable fields of an event, as the editor shows them.
+/// For all-day events `end` is the last day (inclusive); Google's is the day after.
+struct EventDraft: Equatable {
+    var title: String
+    var isAllDay: Bool
+    var start: Date
+    var end: Date
+    var calendarID: String
+    var location: String
+    var notes: String
+
+    private static var cal: Calendar { Calendar.current }
+
+    /// A one-hour event on `day`: at the next full hour if `day` is today, otherwise 9:00.
+    static func new(on day: Date, calendarID: String) -> EventDraft {
+        let cal = Self.cal
+        let start: Date
+        if cal.isDateInToday(day) {
+            let nextHour = cal.dateInterval(of: .hour, for: Date())?.end ?? Date()
+            start = nextHour
+        } else {
+            start = cal.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
+        }
+        return EventDraft(
+            title: "",
+            isAllDay: false,
+            start: start,
+            end: start.addingTimeInterval(3600),
+            calendarID: calendarID,
+            location: "",
+            notes: ""
+        )
+    }
+
+    init(title: String, isAllDay: Bool, start: Date, end: Date, calendarID: String, location: String, notes: String) {
+        self.title = title
+        self.isAllDay = isAllDay
+        self.start = start
+        self.end = end
+        self.calendarID = calendarID
+        self.location = location
+        self.notes = notes
+    }
+
+    init(event: CalendarEvent) {
+        let cal = Self.cal
+        title = event.title == "(No title)" ? "" : event.title
+        isAllDay = event.isAllDay
+        start = event.start
+        end = event.isAllDay
+            ? cal.startOfDay(for: event.lastMoment)
+            : event.end
+        calendarID = event.calendarID
+        location = event.location ?? ""
+        notes = Self.plainText(event.notes ?? "")
+    }
+
+    /// Changes the start and moves the end with it, keeping the duration.
+    mutating func moveStart(to newStart: Date) {
+        let cal = Self.cal
+        if isAllDay {
+            let days = cal.dayCount(from: start, to: newStart)
+            end = cal.date(byAdding: .day, value: days, to: end) ?? end
+            start = cal.startOfDay(for: newStart)
+        } else {
+            end = end.addingTimeInterval(newStart.timeIntervalSince(start))
+            start = newStart
+        }
+    }
+
+    mutating func setAllDay(_ allDay: Bool) {
+        guard allDay != isAllDay else { return }
+        let cal = Self.cal
+        if allDay {
+            start = cal.startOfDay(for: start)
+            end = max(cal.startOfDay(for: end), start)
+        } else {
+            let day = start
+            start = cal.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
+            end = start.addingTimeInterval(3600)
+        }
+        isAllDay = allDay
+    }
+
+    /// JSON for Google. With `original`, only what changed (for PATCH);
+    /// without, the whole new event (for insert).
+    func payload(comparedTo original: EventDraft?) -> Data {
+        var body: [String: Any] = [:]
+        let patching = original != nil
+
+        if title != original?.title { body["summary"] = title }
+        if location != original?.location, patching || !location.isEmpty { body["location"] = location }
+        if notes != original?.notes, patching || !notes.isEmpty { body["description"] = notes }
+
+        if !patching || isAllDay != original?.isAllDay || start != original?.start || end != original?.end {
+            let cal = Self.cal
+            let exclusiveEnd = isAllDay
+                ? (cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: end)) ?? end)
+                : end
+            body["start"] = time(start, clearingOthers: patching)
+            body["end"] = time(exclusiveEnd, clearingOthers: patching)
+        }
+
+        return (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{}".utf8)
+    }
+
+    /// When patching, the unused form is sent as null so switching between
+    /// all-day and timed doesn't leave both set.
+    private func time(_ date: Date, clearingOthers: Bool) -> [String: Any] {
+        if isAllDay {
+            var value: [String: Any] = ["date": Self.dayFormatter.string(from: date)]
+            if clearingOthers {
+                value["dateTime"] = NSNull()
+                value["timeZone"] = NSNull()
+            }
+            return value
+        }
+        var value: [String: Any] = [
+            "dateTime": Self.timeFormatter.string(from: date),
+            "timeZone": TimeZone.current.identifier,
+        ]
+        if clearingOthers { value["date"] = NSNull() }
+        return value
+    }
+
+    private static var dayFormatter: DateFormatter {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .current
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }
+
+    private static var timeFormatter: ISO8601DateFormatter {
+        let f = ISO8601DateFormatter()
+        f.timeZone = .current
+        return f
+    }
+
+    /// Google descriptions can be HTML. The editor shows plain text; the
+    /// description is only sent back if the user changes it, so HTML that
+    /// isn't touched stays as it was.
+    static func plainText(_ raw: String) -> String {
+        guard raw.range(of: "<[a-zA-Z/][^>]*>", options: .regularExpression) != nil else { return raw }
+        var s = raw
+        for (pattern, replacement) in [
+            ("(?i)<br\\s*/?>", "\n"),
+            ("(?i)</(p|div|li|h[1-6])>", "\n"),
+            ("<[^>]+>", ""),
+        ] {
+            s = s.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+        for (entity, char) in [("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'")] {
+            s = s.replacingOccurrences(of: entity, with: char)
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

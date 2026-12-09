@@ -1,10 +1,17 @@
 import SwiftUI
 
 struct EventDetailView: View {
-    let event: CalendarEvent
+    @State private var event: CalendarEvent
 
     @EnvironmentObject private var store: EventStore
+    @Environment(\.dismiss) private var dismiss
     @State private var notes: AttributedString?
+    @State private var editing = false
+    @State private var deleted = false
+
+    init(event: CalendarEvent) {
+        _event = State(initialValue: event)
+    }
 
     var body: some View {
         ScrollView {
@@ -17,6 +24,11 @@ struct EventDetailView: View {
                         .font(.title2.weight(.semibold))
                         .strikethrough(event.selfDeclined)
                         .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if store.canEdit(event) {
+                        Button("Edit") { editing = true }
+                            .font(.body.weight(.medium))
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
@@ -71,10 +83,22 @@ struct EventDetailView: View {
             .padding(.top, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .task(id: event.id) {
+        .task(id: event) {
             if let raw = event.notes, !raw.isEmpty {
                 notes = EventFormat.notes(raw)
+            } else {
+                notes = nil
             }
+        }
+        .sheet(isPresented: $editing, onDismiss: {
+            if deleted { dismiss() }
+        }) {
+            EventEditorView(
+                editing: event,
+                onSaved: { event = $0 },
+                onDeleted: { deleted = true }
+            )
+            .environmentObject(store)
         }
     }
 
