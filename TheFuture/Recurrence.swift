@@ -131,6 +131,90 @@ struct Recurrence: Equatable {
 
     private static func mondayFirst(_ weekday: Int) -> Int { (weekday + 5) % 7 }
 
+}
+
+extension Recurrence {
+    // MARK: - Reading Google's rule
+
+    /// Reads a series' rule back, or nil if it uses parts the editor can't
+    /// show (several weekdays in a month, several rules, and so on). EXDATE
+    /// and RDATE lines aren't part of the rule and are kept as they are.
+    init?(lines: [String], start: Date, calendar cal: Calendar = .current) {
+        let rules = lines.filter { $0.uppercased().hasPrefix("RRULE:") }
+        guard rules.count == 1 else { return nil }
+        var fields: [String: String] = [:]
+        for part in rules[0].dropFirst("RRULE:".count).split(separator: ";") {
+            let pair = part.split(separator: "=", maxSplits: 1).map { String($0).uppercased() }
+            guard pair.count == 2 else { return nil }
+            fields[pair[0]] = pair[1]
+        }
+        guard let freq = fields.removeValue(forKey: "FREQ"), let frequency = Frequency(rawValue: freq) else { return nil }
+        self.frequency = frequency
+        fields["WKST"] = nil
+
+        if let value = fields.removeValue(forKey: "INTERVAL") {
+            guard let n = Int(value), n >= 1 else { return nil }
+            interval = n
+        }
+
+        if let count = fields.removeValue(forKey: "COUNT") {
+            guard let n = Int(count), n >= 1 else { return nil }
+            end = .afterCount(n)
+        } else if let until = fields.removeValue(forKey: "UNTIL") {
+            guard let day = Self.parseUntil(until, calendar: cal) else { return nil }
+            end = .onDate(day)
+        }
+
+        let startDay = cal.component(.day, from: start)
+        let startMonth = cal.component(.month, from: start)
+        switch frequency {
+        case .weekly:
+            if let byDay = fields.removeValue(forKey: "BYDAY") {
+                var days: Set<Int> = []
+                for code in byDay.split(separator: ",") {
+                    guard let i = Self.weekdayCodes.firstIndex(of: String(code)) else { return nil }
+                    days.insert(i + 1)
+                }
+                // Just the start's own weekday is the same as leaving it out.
+                weekdays = days == [cal.component(.weekday, from: start)] ? [] : days
+            }
+        case .monthly:
+            if let byDay = fields.removeValue(forKey: "BYDAY") {
+                let (ordinal, weekday) = Self.weekdayOrdinal(of: start, calendar: cal)
+                guard byDay == "\(ordinal)\(Self.weekdayCodes[weekday - 1])" else { return nil }
+                monthlyByWeekday = true
+            } else if let byMonthDay = fields.removeValue(forKey: "BYMONTHDAY") {
+                guard Int(byMonthDay) == startDay else { return nil }
+            }
+        case .yearly:
+            if let byMonth = fields.removeValue(forKey: "BYMONTH") {
+                guard Int(byMonth) == startMonth else { return nil }
+            }
+            if let byMonthDay = fields.removeValue(forKey: "BYMONTHDAY") {
+                guard Int(byMonthDay) == startDay else { return nil }
+            }
+        case .daily:
+            break
+        }
+        // Anything left over is more than the editor can show.
+        guard fields.isEmpty else { return nil }
+    }
+
+    /// The local day an UNTIL falls on.
+    private static func parseUntil(_ value: String, calendar cal: Calendar) -> Date? {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        if value.count == 8 {
+            f.timeZone = cal.timeZone
+            f.dateFormat = "yyyyMMdd"
+            return f.date(from: value).map { cal.startOfDay(for: $0) }
+        }
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = value.hasSuffix("Z") ? "yyyyMMdd'T'HHmmss'Z'" : "yyyyMMdd'T'HHmmss"
+        return f.date(from: value).map { cal.startOfDay(for: $0) }
+    }
+
     // MARK: - Description
 
     /// For example “Every 2 weeks on Monday and Wednesday”.

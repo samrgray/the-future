@@ -45,6 +45,8 @@ struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
     let seriesID: String?
     /// False for invitations whose details only the organizer can change.
     let canModify: Bool?
+    /// Only on a series itself (not its occurrences): RRULE, EXDATE and RDATE lines.
+    var recurrence: [String]? = nil
 
     var isRecurring: Bool { seriesID != nil }
 

@@ -13,7 +13,11 @@ struct EventEditorView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var draft: EventDraft
-    private let originalDraft: EventDraft?
+    @State private var originalDraft: EventDraft?
+    /// For an occurrence: whether its series' rule has been loaded, and where the series begins.
+    @State private var seriesLoaded = false
+    @State private var seriesStart: Date?
+    @State private var seriesLoadFailed = false
 
     @State private var saving = false
     @State private var errorMessage: String?
@@ -24,7 +28,7 @@ struct EventEditorView: View {
     /// New event on `day`.
     init(newOn day: Date, calendarID: String, onSaved: @escaping (CalendarEvent?) -> Void = { _ in }) {
         event = nil
-        originalDraft = nil
+        _originalDraft = State(initialValue: nil)
         _draft = State(initialValue: .new(on: day, calendarID: calendarID))
         self.onSaved = onSaved
     }
@@ -33,7 +37,7 @@ struct EventEditorView: View {
     init(editing event: CalendarEvent, onSaved: @escaping (CalendarEvent?) -> Void, onDeleted: @escaping () -> Void) {
         self.event = event
         let draft = EventDraft(event: event)
-        originalDraft = draft
+        _originalDraft = State(initialValue: draft)
         _draft = State(initialValue: draft)
         self.onSaved = onSaved
         self.onDeleted = onDeleted
@@ -43,6 +47,9 @@ struct EventEditorView: View {
     private var isRecurring: Bool { event?.isRecurring == true }
     private var hasChanges: Bool { originalDraft.map { $0 != draft } ?? true }
     private var calendarChanged: Bool { event.map { $0.calendarID != draft.calendarID } ?? false }
+    private var repeatChanged: Bool { originalDraft.map { $0.recurrence != draft.recurrence } ?? false }
+    /// Changes that can only apply to a whole series.
+    private var seriesOnlyChange: Bool { calendarChanged || isRecurring && repeatChanged }
 
     var body: some View {
         NavigationStack {
@@ -72,16 +79,28 @@ struct EventEditorView: View {
                     )
                 }
 
-                if !isEditing {
-                    Section {
+                Section {
+                    if isRecurring && !seriesLoaded {
+                        LabeledContent("Repeat") { ProgressView() }
+                    } else if draft.recurrenceUnreadable || seriesLoadFailed {
+                        LabeledContent("Repeat", value: seriesLoadFailed ? "Couldn’t load" : "Custom")
+                    } else {
                         NavigationLink {
-                            RepeatOptionsView(recurrence: $draft.recurrence, start: draft.start)
+                            RepeatOptionsView(recurrence: $draft.recurrence, start: draft.start, allowsNever: !isRecurring)
                         } label: {
                             LabeledContent("Repeat", value: draft.recurrence?.summary(start: draft.start) ?? "Never")
                         }
                         if let recurrence = Binding($draft.recurrence) {
-                            EndRepeatRows(recurrence: recurrence, start: draft.start)
+                            EndRepeatRows(recurrence: recurrence, start: draft.start, earliest: seriesStart)
                         }
+                    }
+                } footer: {
+                    if seriesLoadFailed {
+                        Text("Couldn’t load how this series repeats. Other changes still save.")
+                    } else if draft.recurrenceUnreadable {
+                        Text("This series repeats in a way the app can’t edit yet. Change it in Google Calendar.")
+                    } else if isRecurring && seriesLoaded {
+                        Text("Changing how it repeats applies to the whole series.")
                     }
                 }
 
@@ -165,7 +184,7 @@ struct EventEditorView: View {
                 isPresented: $choosingSaveScope,
                 titleVisibility: .visible
             ) {
-                if !calendarChanged {
+                if !seriesOnlyChange {
                     Button("Save for This Event Only") {
                         Task { await save(wholeSeries: false) }
                     }
@@ -176,6 +195,8 @@ struct EventEditorView: View {
             } message: {
                 Text(calendarChanged
                      ? "Moving it to another calendar applies to every event in the series."
+                     : repeatChanged
+                     ? "Changing how it repeats applies to every event in the series."
                      : "Changes to the time keep each event on its own day.")
             }
             .alert(
@@ -190,6 +211,7 @@ struct EventEditorView: View {
             .onAppear {
                 if !isEditing { titleFocused = true }
             }
+            .task { await loadSeries() }
         }
     }
 
@@ -202,12 +224,35 @@ struct EventEditorView: View {
             } else {
                 var single = draft
                 // A single occurrence can't move calendars on its own.
-                if let event, event.isRecurring { single.calendarID = event.calendarID }
+                if let event, event.isRecurring {
+                    single.calendarID = event.calendarID
+                    single.recurrence = originalDraft?.recurrence
+                }
                 onSaved(try await store.save(single, original: event, originalDraft: originalDraft))
             }
             dismiss()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Occurrences don't carry the series' rule, so fetch it to show and edit.
+    private func loadSeries() async {
+        guard let event, event.isRecurring, !seriesLoaded else { return }
+        defer { seriesLoaded = true }
+        do {
+            guard let series = try await store.series(of: event) else { return }
+            let seriesDraft = EventDraft(event: series)
+            // Parsed against the series' own start, where its weekday and day of month come from.
+            draft.recurrence = seriesDraft.recurrence
+            draft.recurrenceExtras = seriesDraft.recurrenceExtras
+            draft.recurrenceUnreadable = seriesDraft.recurrenceUnreadable
+            originalDraft?.recurrence = seriesDraft.recurrence
+            originalDraft?.recurrenceExtras = seriesDraft.recurrenceExtras
+            originalDraft?.recurrenceUnreadable = seriesDraft.recurrenceUnreadable
+            seriesStart = series.start
+        } catch {
+            seriesLoadFailed = true
         }
     }
 

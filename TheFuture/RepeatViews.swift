@@ -4,14 +4,18 @@ import SwiftUI
 struct RepeatOptionsView: View {
     @Binding var recurrence: Recurrence?
     let start: Date
+    /// False for an existing series: to stop one, end it on a date or delete it.
+    var allowsNever = true
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
             Section {
-                row("Never", selected: recurrence == nil) {
-                    recurrence = nil
+                if allowsNever {
+                    row("Never", selected: recurrence == nil) {
+                        recurrence = nil
+                    }
                 }
                 ForEach(Recurrence.Preset.allCases) { preset in
                     row(preset.title, selected: recurrence != nil && recurrence?.preset == preset) {
@@ -163,6 +167,8 @@ struct CustomRepeatView: View {
 struct EndRepeatRows: View {
     @Binding var recurrence: Recurrence
     let start: Date
+    /// The earliest end date allowed: the series' first day when it already exists.
+    var earliest: Date? = nil
 
     private enum Kind: Hashable { case never, onDate, afterCount }
 
@@ -198,7 +204,7 @@ struct EndRepeatRows: View {
             DatePicker(
                 "End Date",
                 selection: Binding(get: { day }, set: { recurrence.end = .onDate($0) }),
-                in: Calendar.current.startOfDay(for: start)...,
+                in: Calendar.current.startOfDay(for: earliest ?? start)...,
                 displayedComponents: [.date]
             )
         case .afterCount(let count):

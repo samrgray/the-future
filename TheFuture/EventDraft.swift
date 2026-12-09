@@ -10,8 +10,13 @@ struct EventDraft: Equatable {
     var calendarID: String
     var location: String
     var notes: String
-    /// New events only. Existing series keep the rule they have in Google.
+    /// How the event repeats. For an occurrence of a series this is nil until
+    /// the series is loaded (see EventEditorView).
     var recurrence: Recurrence? = nil
+    /// EXDATE and RDATE lines, sent back unchanged with a new rule.
+    var recurrenceExtras: [String] = []
+    /// The series has a rule the editor can't show or change.
+    var recurrenceUnreadable = false
 
     private static var cal: Calendar { Calendar.current }
 
@@ -57,6 +62,11 @@ struct EventDraft: Equatable {
         calendarID = event.calendarID
         location = event.location ?? ""
         notes = Self.plainText(event.notes ?? "")
+        if let lines = event.recurrence {
+            recurrence = Recurrence(lines: lines, start: event.start, calendar: cal)
+            recurrenceExtras = lines.filter { !$0.uppercased().hasPrefix("RRULE:") }
+            recurrenceUnreadable = recurrence == nil
+        }
     }
 
     /// Changes the start and moves the end with it, keeping the duration.
@@ -99,7 +109,10 @@ struct EventDraft: Equatable {
         if location != original?.location, patching || !location.isEmpty { body["location"] = location }
         if notes != original?.notes, patching || !notes.isEmpty { body["description"] = notes }
 
-        if !patching || isAllDay != original?.isAllDay || start != original?.start || end != original?.end {
+        let sendRule = recurrence != nil && (!patching || recurrence != original?.recurrence)
+        // A repeating timed event needs a time zone on its start, so send the
+        // times with a new rule in case the event was saved without one.
+        if !patching || sendRule || isAllDay != original?.isAllDay || start != original?.start || end != original?.end {
             let cal = Self.cal
             let exclusiveEnd = isAllDay
                 ? (cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: end)) ?? end)
@@ -108,8 +121,8 @@ struct EventDraft: Equatable {
             body["end"] = time(exclusiveEnd, clearingOthers: patching)
         }
 
-        if !patching, let recurrence {
-            body["recurrence"] = [recurrence.rule(start: start, isAllDay: isAllDay, calendar: Self.cal)]
+        if sendRule, let recurrence {
+            body["recurrence"] = [recurrence.rule(start: start, isAllDay: isAllDay, calendar: Self.cal)] + recurrenceExtras
         }
 
         return (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{}".utf8)

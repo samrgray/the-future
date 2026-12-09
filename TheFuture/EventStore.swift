@@ -96,7 +96,9 @@ final class EventStore: ObservableObject {
 
     /// Creates the event, or saves changes to `original`. Updates the month view
     /// straight away with what Google returns.
-    func save(_ draft: EventDraft, original: CalendarEvent?, originalDraft: EventDraft?) async throws -> CalendarEvent {
+    /// Returns nil if a one-off event became a series and its occurrence on
+    /// the same day can't be found after reloading.
+    func save(_ draft: EventDraft, original: CalendarEvent?, originalDraft: EventDraft?) async throws -> CalendarEvent? {
         guard let original, let originalDraft else {
             let created = try await api.insert(calendarID: draft.calendarID, body: draft.payload(comparedTo: nil), palette: palette)
             if draft.recurrence != nil {
@@ -127,8 +129,23 @@ final class EventStore: ObservableObject {
                 palette: palette
             )
         }
+        if draft.recurrence != nil, originalDraft.recurrence == nil {
+            // Now a series: Google returns the series, so fetch its occurrences.
+            replace(oldID: original.id, with: nil)
+            await reloadVisible()
+            let seriesID = saved.eventID
+            return visibleEvents(weekStart: cal.weekStart(for: draft.start)).first {
+                $0.seriesID == seriesID && $0.calendarID == saved.calendarID && cal.isDate($0.start, inSameDayAs: draft.start)
+            }
+        }
         replace(oldID: original.id, with: saved)
         return saved
+    }
+
+    /// The series an occurrence belongs to, with its repeat rule.
+    func series(of occurrence: CalendarEvent) async throws -> CalendarEvent? {
+        guard let seriesID = occurrence.seriesID else { return nil }
+        return try await api.event(calendarID: occurrence.calendarID, eventID: seriesID, palette: palette)
     }
 
     func delete(_ event: CalendarEvent) async throws {
@@ -154,6 +171,9 @@ final class EventStore: ObservableObject {
         if draft.title != originalDraft.title { updated.title = draft.title }
         if draft.location != originalDraft.location { updated.location = draft.location }
         if draft.notes != originalDraft.notes { updated.notes = draft.notes }
+        if draft.recurrence != originalDraft.recurrence, let recurrence = draft.recurrence {
+            updated.recurrence = recurrence
+        }
 
         if draft.isAllDay != originalDraft.isAllDay || draft.start != originalDraft.start || draft.end != originalDraft.end {
             let dayShift = cal.dayCount(from: originalDraft.start, to: draft.start)

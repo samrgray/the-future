@@ -247,7 +247,8 @@ struct GoogleCalendarAPI: Sendable {
             selfDeclined: attendees.contains { $0.isSelf && $0.response == "declined" },
             seriesID: e.recurringEventId,
             // Google marks the organizer with self: true when it’s the calendar this copy is on.
-            canModify: e.organizer == nil || e.organizer?.isSelf == true || e.guestsCanModify == true
+            canModify: e.organizer == nil || e.organizer?.isSelf == true || e.guestsCanModify == true,
+            recurrence: e.recurrence
         )
     }
 }
@@ -296,6 +297,7 @@ private struct APIEvent: Decodable {
     let organizer: APIPerson?
     let conferenceData: APIConference?
     let recurringEventId: String?
+    let recurrence: [String]?
     let guestsCanModify: Bool?
 }
 
