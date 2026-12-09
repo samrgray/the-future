@@ -33,8 +33,9 @@ struct Recurrence: Equatable {
     var weekdays: Set<Int> = []
     /// Monthly only: “on the second Tuesday” rather than “on the 14th”.
     var monthlyByWeekday = false
-    /// Monthly, when not by weekday: days of the month, 1…31. Empty means the
-    /// start date's day. Months without a chosen day (the 31st in April) skip it.
+    /// Monthly, when not by weekday: days of the month, 1…31, or -1…-7 counted
+    /// back from the end (-1 is the last day). Empty means the start date's day.
+    /// Months without a chosen day (the 31st in April) skip it.
     var monthDays: Set<Int> = []
     var end: End = .never
 
@@ -92,7 +93,7 @@ struct Recurrence: Equatable {
             let (ordinal, weekday) = Self.weekdayOrdinal(of: start, calendar: cal)
             parts.append("BYDAY=\(ordinal)\(Self.weekdayCodes[weekday - 1])")
         case .monthly where !monthDays.isEmpty:
-            parts.append("BYMONTHDAY=" + monthDays.sorted().map(String.init).joined(separator: ","))
+            parts.append("BYMONTHDAY=" + Self.ordered(monthDays).map(String.init).joined(separator: ","))
         default:
             break
         }
@@ -191,8 +192,8 @@ extension Recurrence {
             } else if let byMonthDay = fields.removeValue(forKey: "BYMONTHDAY") {
                 var days: Set<Int> = []
                 for value in byMonthDay.split(separator: ",") {
-                    // Negative days count from the month's end, which the editor can't show.
-                    guard let day = Int(value), (1...31).contains(day) else { return nil }
+                    // Negative days count back from the month's end; the editor shows the last seven.
+                    guard let day = Int(value), (1...31).contains(day) || (-7 ... -1).contains(day) else { return nil }
                     days.insert(day)
                 }
                 monthDays = days == [startDay] ? [] : days
@@ -253,9 +254,27 @@ extension Recurrence {
     /// “on day 14”, “on days 1 and 15” or “on the second Tuesday”.
     func monthlyDescription(start: Date, calendar cal: Calendar = .current) -> String {
         if monthlyByWeekday { return Self.weekdayOrdinalDescription(of: start, calendar: cal) }
-        let days = monthDays.isEmpty ? [cal.component(.day, from: start)] : monthDays.sorted()
-        if days.count == 1 { return "on day \(days[0])" }
-        return "on days " + ListFormatter.localizedString(byJoining: days.map(String.init))
+        let days = monthDays.isEmpty ? [cal.component(.day, from: start)] : Self.ordered(monthDays)
+        let fromStart = days.filter { $0 > 0 }
+        var parts: [String] = []
+        if fromStart.count == 1 {
+            parts.append("day \(fromStart[0])")
+        } else if !fromStart.isEmpty {
+            parts.append("days " + ListFormatter.localizedString(byJoining: fromStart.map(String.init)))
+        }
+        parts += days.filter { $0 < 0 }.map { "the " + Self.fromEndName($0) + " day" }
+        return "on " + ListFormatter.localizedString(byJoining: parts)
+    }
+
+    /// 1…31 in order, then the last day, second-to-last, and so on.
+    static func ordered(_ days: Set<Int>) -> [Int] {
+        days.filter { $0 > 0 }.sorted() + days.filter { $0 < 0 }.sorted(by: >)
+    }
+
+    /// -1 → “last”, -2 → “second-to-last”.
+    static func fromEndName(_ day: Int) -> String {
+        let names = [2: "second", 3: "third", 4: "fourth", 5: "fifth", 6: "sixth", 7: "seventh"]
+        return day == -1 ? "last" : "\(names[-day] ?? "\(-day)th")-to-last"
     }
 
     /// “on the second Tuesday”.

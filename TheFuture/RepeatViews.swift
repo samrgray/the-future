@@ -155,6 +155,31 @@ struct CustomRepeatView: View {
                             Text("Months without a chosen day skip it.")
                         }
                     }
+                    Section {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
+                            ForEach(1...7, id: \.self) { back in
+                                let day = -back
+                                let on = selectedMonthDays.contains(day)
+                                Button {
+                                    toggleMonthDay(day)
+                                } label: {
+                                    Text(back == 1 ? "Last" : "\(back)\(Self.ordinalSuffix(back)) to last")
+                                        .font(.footnote)
+                                        .frame(maxWidth: .infinity, minHeight: 36)
+                                        .foregroundStyle(on ? Color.white : Color.primary)
+                                        .background(on ? Color.accentColor : Color.clear, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(Recurrence.fromEndName(day).capitalized + " day")
+                                .accessibilityAddTraits(on ? .isSelected : [])
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    } header: {
+                        Text("From the End of the Month")
+                    } footer: {
+                        Text("“Last” is whichever day ends the month: the 28th, 29th, 30th, or 31st.")
+                    }
                 }
             case .daily, .yearly:
                 EmptyView()
@@ -175,6 +200,14 @@ struct CustomRepeatView: View {
     private var selectedWeekdays: Set<Int> {
         let days = rule.wrappedValue.weekdays
         return days.isEmpty ? [cal.component(.weekday, from: start)] : days
+    }
+
+    private static func ordinalSuffix(_ n: Int) -> String {
+        switch n {
+        case 2: "nd"
+        case 3: "rd"
+        default: "th"
+        }
     }
 
     private var selectedMonthDays: Set<Int> {
