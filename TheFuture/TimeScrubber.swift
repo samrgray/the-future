@@ -9,7 +9,7 @@ enum TimeScrubTuning {
 
     // MARK: Direction
 
-    /// Only one direction counts at a time: sideways for hours, up and down for
+    /// Only one direction counts at a time: up and down for hours, sideways for
     /// minutes. The first `lockDistance` points of movement pick the direction.
     static let lockDistance: CGFloat = 10
     /// Switching takes a strictly straight run of `switchDistance` points the
@@ -23,32 +23,26 @@ enum TimeScrubTuning {
     /// curve of a turn toward the other direction can't change it.
     static let turnGate: Double = 0.7
 
-    // MARK: Hours (horizontal)
+    // MARK: Hours (vertical)
 
-    /// Hours per full screen width of drag (about 10pt per hour on most
-    /// iPhones); the hour moves from where it was, so nothing jumps when drag
-    /// mode starts.
-    static let hoursAcrossScreen: Double = 40
-    /// Holding the finger this close to a screen edge keeps moving the hour that
-    /// way. Hours loop (11 PM wraps to midnight and back), so every hour is
-    /// reachable from any press point.
-    static let edgeZone: CGFloat = 28
-    static let edgeHoursPerSecond: Double = 3
-    /// -1: dragging right goes earlier, so the hour strip (earlier hours on the
-    /// left) moves with the finger, like the minute wheel. 1: right is later.
-    static let hourDragDirection: Double = -1
+    /// Points of drag per hour. Up is later. Hours loop (11 PM wraps to
+    /// midnight and back).
+    static let hourPoints: CGFloat = 14
 
-    // MARK: Minutes (vertical)
+    // MARK: Minutes (horizontal)
 
-    /// Minutes move in 5s, `coarsePoints` per step, at any speed. Up is later.
-    /// Minutes loop within the hour (:59 wraps to :00) and never change the hour.
-    static let coarseMinutes = 5
-    static let coarsePoints: CGFloat = 14
+    /// Minutes move in 15s, `coarsePoints` per step, at any speed. Minutes loop
+    /// within the hour (:59 wraps to :00) and never change the hour.
+    static let coarseMinutes = 15
+    static let coarsePoints: CGFloat = 16
+    /// -1: dragging right goes earlier, so the minute strip (later minutes on
+    /// the right) moves with the finger. 1: right is later.
+    static let minuteDragDirection: CGFloat = -1
     /// Resting on a minute for `fineAfterPause` switches to single minutes,
     /// `finePoints` per step, for the rest of the drag.
     static let fineAfterPause: TimeInterval = 0.7
     static let finePoints: CGFloat = 9
-    /// How long the minute wheel takes to spread its 5s apart and fade in the
+    /// How long the minute wheel takes to spread its 15s apart and fade in the
     /// 1s between them (and the reverse). The wheel keeps its position throughout.
     static let fineTransition: TimeInterval = 0.25
     /// Below this speed (points per second) the finger counts as resting.
@@ -87,15 +81,15 @@ struct TimeScrubber {
     private(set) var minute: Int
     /// Which part the drag is changing; nil until the finger has moved enough to tell.
     private(set) var axis: Axis?
-    /// 5, or 1 after resting on a minute.
+    /// 15, or 1 after resting on a minute.
     private(set) var stepMinutes = T.coarseMinutes
-    /// 0 shows only 5s on the minute wheel, 1 shows every minute; eases between.
+    /// 0 shows only 15s on the minute wheel, 1 shows every minute; eases between.
     private(set) var fineness: Double = 0
     /// Minutes the wheel still has to glide to center the chosen minute after
     /// resting into single minutes; eases to 0.
     private var settle: Double = 0
 
-    /// The hour where the current horizontal stretch began, and how far it has gone.
+    /// The hour where the current stretch of hour dragging began, and how far it has gone.
     private var baseHour: Int
     private var hourTravel: Double = 0
     /// Whole hours moved from `baseHour`; changes only once `hourTravel` passes
@@ -119,7 +113,7 @@ struct TimeScrubber {
     private var speed: Double = 0
     /// Smoothed finger velocity (points per second; y up), for its direction.
     private var velocity = CGVector.zero
-    /// Vertical points not yet turned into a step (up is positive).
+    /// Points toward a minute step not yet taken (positive is later).
     private var pending: CGFloat = 0
 
     init(hour: Int, minute: Int, at point: CGPoint, width: CGFloat, time: TimeInterval) {
@@ -132,7 +126,7 @@ struct TimeScrubber {
         lastTime = time
         lastMoving = time
         shownMinute = Double(minute)
-        // A minute that isn't a multiple of 5 starts in single minutes.
+        // A minute that isn't a multiple of 15 starts in single minutes.
         if minute % T.coarseMinutes != 0 {
             stepMinutes = 1
             fineness = 1
@@ -192,15 +186,15 @@ struct TimeScrubber {
             if hypot(unlocked.width, unlocked.height) >= T.lockDistance {
                 // The movement that picked the direction counts toward it.
                 if abs(unlocked.width) >= abs(unlocked.height) {
-                    lock(.hours)
-                    moveHours(by: unlocked.width)
-                } else {
                     lock(.minutes)
-                    moveMinutes(by: unlocked.height)
+                    moveMinutes(by: T.minuteDragDirection * unlocked.width)
+                } else {
+                    lock(.hours)
+                    moveHours(by: unlocked.height)
                 }
             }
         case let current?:
-            let (along, other) = current == .hours ? (dx, dy) : (dy, dx)
+            let (along, other) = current == .hours ? (dy, dx) : (dx, dy)
             runOther += other
             runSame += along
             if abs(runSame) > abs(runOther) * T.straightness + T.straightSlack {
@@ -221,17 +215,17 @@ struct TimeScrubber {
                 // Only movement heading along this part's direction counts; a
                 // curve toward the other direction is a turn, not a change.
                 let (v, w) = current == .hours
-                    ? (abs(velocity.dx), abs(velocity.dy))
-                    : (abs(velocity.dy), abs(velocity.dx))
+                    ? (abs(velocity.dy), abs(velocity.dx))
+                    : (abs(velocity.dx), abs(velocity.dy))
                 if Double(w) <= Double(v) * T.turnGate {
-                    if current == .hours { moveHours(by: dx) } else { moveMinutes(by: dy) }
+                    if current == .hours { moveHours(by: dy) } else { moveMinutes(by: T.minuteDragDirection * dx) }
                 }
             }
         }
 
         if axis == .minutes {
             if stepMinutes != 1, time - lastMoving >= T.fineAfterPause {
-                // Stay on the 5 nearest the center (the chosen minute) and
+                // Stay on the 15 nearest the center (the chosen minute) and
                 // glide the wheel onto it, rather than picking a minute between.
                 settle = minutePosition(shaped: true) - Double(minute)
                 stepMinutes = 1
@@ -245,21 +239,12 @@ struct TimeScrubber {
         defer { ease(dt) }
 
         if axis == .hours {
-            // Holding near an edge keeps going, whether or not the finger moves.
-            let tick = width / CGFloat(T.hoursAcrossScreen)
-            if point.x < T.edgeZone && point.x < startX - tick {
-                hourTravel -= T.hourDragDirection * T.edgeHoursPerSecond * dt
-            } else if point.x > width - T.edgeZone && point.x > startX + tick {
-                hourTravel += T.hourDragDirection * T.edgeHoursPerSecond * dt
-            }
             while hourTravel - Double(hourSteps) > T.valueStickiness { hourSteps += 1 }
             while hourTravel - Double(hourSteps) < -T.valueStickiness { hourSteps -= 1 }
             hour = ((baseHour + hourSteps) % 24 + 24) % 24
         }
     }
 
-    /// Single minutes stay on across switches, unless you leave the minutes on
-    /// a multiple of 5 for the hours; then the minute wheel goes back to 5s.
     /// Moves what the wheels show toward where the drag puts them.
     private mutating func ease(_ dt: TimeInterval) {
         let k = 1 - exp(-dt / T.wheelSnapTime)
@@ -274,6 +259,8 @@ struct TimeScrubber {
         shownMinute = minuteTarget - gap * (1 - k)
     }
 
+    /// Single minutes stay on across switches, unless you leave the minutes on
+    /// a multiple of 15 for the hours; then the minute wheel goes back to 15s.
     private mutating func lock(_ new: Axis) {
         axis = new
         if new == .hours, minute % T.coarseMinutes == 0 {
@@ -293,15 +280,17 @@ struct TimeScrubber {
         runStart = (hourTravel, hourSteps, minute, pending)
     }
 
-    private mutating func moveHours(by dx: CGFloat) {
-        hourTravel += T.hourDragDirection * Double(dx / (width / CGFloat(T.hoursAcrossScreen)))
+    /// `distance` is in points toward later.
+    private mutating func moveHours(by distance: CGFloat) {
+        hourTravel += Double(distance / T.hourPoints)
     }
 
-    private mutating func moveMinutes(by dy: CGFloat) {
+    /// `distance` is in points toward later.
+    private mutating func moveMinutes(by distance: CGFloat) {
         // Like the hours, the value changes only past `valueStickiness` of a
         // row, and the wheel (shaped by the same amount) snaps there, so the
         // minute you see in the middle is the chosen one.
-        pending += dy
+        pending += distance
         while abs(pending) > stepPoints * CGFloat(T.valueStickiness) {
             let direction = pending > 0 ? 1 : -1
             pending -= CGFloat(direction) * stepPoints

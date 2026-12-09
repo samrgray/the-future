@@ -282,7 +282,7 @@ struct TimeScrubReadoutView: View {
             if readout.isHint {
                 Text("Hold the time, then drag")
                     .font(.headline)
-                Text("Sideways for the hour, up and down for minutes. Rest on a minute for single minutes.")
+                Text("Up and down for the hour, sideways for minutes. Rest on a minute for single minutes.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -295,113 +295,97 @@ struct TimeScrubReadoutView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
-        .frame(maxWidth: 340)
+        .frame(maxWidth: 360)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
         .allowsHitTesting(false)
     }
 
-    /// Every minute near the center, laid out by value. With only 5s showing,
-    /// five minutes share a row's height and the 1s between are invisible; as
-    /// single minutes come in, the spacing grows to a row each and the 1s fade
-    /// in, around a center that doesn't move.
+    /// Every minute near the center, laid out by value. With only 15s showing,
+    /// fifteen minutes share a column and the 1s between are invisible; as
+    /// single minutes come in, the spacing grows to a column each and the 1s
+    /// fade in, around a center that doesn't move.
     private var minuteRows: [TimeWheel.Row] {
         let center = readout.minutePosition
         let f = readout.minuteFineness
         let eased = f * f * (3 - 2 * f)
-        let rowsPerMinute = 0.2 + 0.8 * eased
-        let first = Int(center.rounded(.down)) - 16
-        return (first...(first + 33)).compactMap { (k: Int) -> TimeWheel.Row? in
-            let position = (Double(k) - center) * rowsPerMinute
-            guard abs(position) < 3 else { return nil }
+        let coarse = Double(TimeScrubTuning.coarseMinutes)
+        let perMinute = 1 / coarse + (1 - 1 / coarse) * eased
+        let first = Int(center.rounded(.down)) - 48
+        return (first...(first + 96)).compactMap { (k: Int) -> TimeWheel.Row? in
+            let position = (Double(k) - center) * perMinute
+            guard abs(position) < 4 else { return nil }
             let value = ((k % 60) + 60) % 60
-            let visibility = value % 5 == 0 || value == minute ? 1 : eased
+            let visibility = value % TimeScrubTuning.coarseMinutes == 0 || value == minute ? 1 : eased
             return TimeWheel.Row(id: k, label: String(format: "%02d", value),
                                  position: position, visibility: visibility)
         }
     }
 
     private static let colonWidth: CGFloat = 14
-    private static let bandWidth = HourWheel.columnWidth + colonWidth + TimeWheel.width
+    /// The band covers the chosen time only: the hour (with its AM/PM), the
+    /// colon, and the chosen minute's column.
+    private static let bandWidth = TimeWheel.hourWidth + colonWidth + MinuteStrip.columnWidth
 
     private var wheels: some View {
         HStack(spacing: 0) {
-            HourWheel(rows: (-4...4).map { (offset: Int) -> TimeWheel.Row in
+            TimeWheel(rows: (-3...3).map { (offset: Int) -> TimeWheel.Row in
                 let h = ((hour + offset) % 24 + 24) % 24
                 return TimeWheel.Row(id: offset, label: String(h % 12 == 0 ? 12 : h % 12),
                                      position: Double(offset) - readout.hourFraction,
                                      caption: h < 12 ? cal.amSymbol : cal.pmSymbol)
-            })
+            }, width: TimeWheel.hourWidth)
             Text(":")
                 .font(TimeWheel.font)
                 .padding(.bottom, 4)
                 .frame(width: Self.colonWidth)
-            TimeWheel(rows: minuteRows)
+            MinuteStrip(rows: minuteRows)
         }
-        // The band covers just the chosen time: from the chosen hour's left
-        // edge to the minutes, not the earlier hours fading out to the left.
-        .background(alignment: .trailing) {
+        .background(alignment: .leading) {
             RoundedRectangle(cornerRadius: 8)
                 .fill(Color(.tertiarySystemFill))
                 .frame(width: Self.bandWidth, height: TimeWheel.rowHeight)
         }
-        // Balance the earlier hours on the left with as much empty room on the
-        // right, so the chosen time sits in the middle of the card and screen.
-        .padding(.trailing, HourWheel.columnWidth * (HourWheel.visibleColumns - 1))
+        // Balance the later minutes on the right with as much empty room on the
+        // left, so the chosen time sits in the middle of the card and screen.
+        .padding(.leading, MinuteStrip.columnWidth * (MinuteStrip.visibleColumns - 1))
     }
 }
 
-/// The hours as a sideways strip, matching the sideways drag: the chosen hour
-/// sits just left of the colon, earlier hours fade out to the left, and later
-/// ones fade out fast to the right so they're gone before the minutes. Each
-/// hour carries its own small AM or PM underneath.
-struct HourWheel: View {
+/// The minutes as a sideways strip, matching the sideways drag: the chosen
+/// minute sits just right of the colon, later minutes recede to the right,
+/// and earlier ones fade out fast to the left so they're gone before the
+/// colon. Like the hour drum, labels shrink and bunch up as they recede.
+struct MinuteStrip: View {
     let rows: [TimeWheel.Row]
 
-    /// Width per hour; labels are centered in it, so the hours are evenly spaced.
-    static let columnWidth: CGFloat = 40
-    static let captionHeight: CGFloat = 16
-    /// How many columns wide the strip is; the chosen hour takes the last.
-    static let visibleColumns: CGFloat = 3.2
-    /// Columns shown to the left of the chosen hour, fading out.
-    static let leftColumns: Double = 2.2
-    /// Columns to the right of the chosen hour at which a label is fully gone.
-    static let rightFadeColumns: Double = 0.55
-    /// true puts later hours on the left, so the strip moves with the finger
-    /// (like the minutes) instead of the way a timeline reads.
-    static let laterOnLeft = false
+    static let columnWidth: CGFloat = 44
+    /// How many columns wide the strip is; the chosen minute takes the first.
+    static let visibleColumns: CGFloat = 3
+    /// Columns to the left of the chosen minute at which a label is fully gone.
+    static let leftFadeColumns: Double = 0.55
 
     var body: some View {
-        // Each hour is placed at an exact point, so columns can't bunch up or
-        // drift away from the colon: the chosen hour's column ends at the
-        // strip's right edge, beside the colon.
         let width = Self.columnWidth * Self.visibleColumns
-        let height = TimeWheel.rowHeight + 2 * Self.captionHeight
         ZStack {
             ForEach(rows) { row in
-                let x = Self.laterOnLeft ? -row.position : row.position
-                VStack(spacing: 0) {
-                    Text(row.label)
-                        .font(TimeWheel.font)
-                        .lineLimit(1)
-                        .frame(width: Self.columnWidth, height: TimeWheel.rowHeight)
-                    Text(row.caption ?? "")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.primary.opacity(0.6))
-                        .lineLimit(1)
-                        .frame(width: Self.columnWidth, height: Self.captionHeight)
-                }
-                .opacity(x >= 0
-                         ? max(0, 1 - x / Self.rightFadeColumns)
-                         : max(0, 1 + x / Self.leftColumns))
-                .position(
-                    x: width - Self.columnWidth / 2 + CGFloat(x) * Self.columnWidth,
-                    // The digits sit on the middle line, level with the minutes.
-                    y: height / 2 + Self.captionHeight / 2
-                )
+                let x = row.position
+                let distance = abs(x)
+                // Rows beyond the neighbors bunch up a little, like a drum's curve.
+                let placed = (x < 0 ? -1 : 1) * (min(distance, 1) + max(distance - 1, 0) * 0.84)
+                Text(row.label)
+                    .font(TimeWheel.font)
+                    .lineLimit(1)
+                    .frame(width: Self.columnWidth, height: TimeWheel.rowHeight)
+                    .scaleEffect(x: max(0.5, 1 - 0.18 * distance), y: 1)
+                    .opacity(row.visibility * (x >= 0
+                             ? max(0, 1 - 0.45 * min(x, 1) - 0.25 * max(x - 1, 0))
+                             : max(0, 1 + x / Self.leftFadeColumns)))
+                    .position(x: Self.columnWidth / 2 + CGFloat(placed) * Self.columnWidth,
+                              y: TimeWheel.rowHeight / 2)
             }
         }
-        .frame(width: width, height: height)
+        .frame(width: width, height: TimeWheel.rowHeight)
         .transaction { $0.animation = nil }
     }
 }
@@ -413,19 +397,20 @@ struct TimeWheel: View {
     struct Row: Identifiable {
         let id: Int
         let label: String
-        /// Rows from the middle; positive is later, below.
+        /// Rows from the middle; positive is later (below, or to the right).
         let position: Double
         /// Extra fade on top of the drum's own, for minutes fading in and out.
         var visibility: Double = 1
-        /// Small text under the label, for AM or PM on each hour.
+        /// Small text before the label, for AM or PM on each hour.
         var caption: String? = nil
     }
 
     let rows: [Row]
-    var alignment: Alignment = .center
+    var width: CGFloat = 50
 
     static let rowHeight: CGFloat = 36
-    static let width: CGFloat = 50
+    /// The hour drum: AM/PM, then up to two digits.
+    static let hourWidth: CGFloat = 70
     /// Equal-width digits in the system font (whose zero has no slash).
     static let font = Font.system(size: 30, weight: .semibold).monospacedDigit()
 
@@ -433,16 +418,26 @@ struct TimeWheel: View {
         ZStack {
             ForEach(rows) { row in
                 let distance = abs(row.position)
-                Text(row.label)
-                    .font(Self.font)
-                    .frame(width: Self.width, alignment: alignment)
-                    .opacity(row.visibility * (distance <= 1 ? 1 - 0.55 * distance : max(0, 0.45 - 0.27 * (distance - 1))))
-                    .scaleEffect(x: 1, y: max(0.5, 1 - 0.18 * distance))
-                    // Rows beyond the neighbors bunch up a little, like a drum's curve.
-                    .offset(y: CGFloat((row.position < 0 ? -1 : 1) * (min(distance, 1) + max(distance - 1, 0) * 0.84)) * Self.rowHeight)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if let caption = row.caption {
+                        Text(caption)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.6))
+                            .lineLimit(1)
+                    }
+                    Text(row.label)
+                        .font(Self.font)
+                        .lineLimit(1)
+                        .frame(minWidth: 40, alignment: .trailing)
+                }
+                .frame(width: width, alignment: .trailing)
+                .opacity(row.visibility * (distance <= 1 ? 1 - 0.55 * distance : max(0, 0.45 - 0.27 * (distance - 1))))
+                .scaleEffect(x: 1, y: max(0.5, 1 - 0.18 * distance))
+                // Rows beyond the neighbors bunch up a little, like a drum's curve.
+                .offset(y: CGFloat((row.position < 0 ? -1 : 1) * (min(distance, 1) + max(distance - 1, 0) * 0.84)) * Self.rowHeight)
             }
         }
-        .frame(width: Self.width, height: Self.rowHeight * 4.4)
+        .frame(width: width, height: Self.rowHeight * 4.4)
         .clipped()
         // Follow the finger exactly; never let a surrounding animation cross-fade the digits.
         .transaction { $0.animation = nil }
