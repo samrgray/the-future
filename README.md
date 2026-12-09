@@ -10,7 +10,7 @@ A month-view calendar for iOS that reads Google Calendar.
 - Choose which calendars to show (defaults to the ones checked in Google Calendar)
 - Events are cached on the device, so the app opens instantly and works offline
 
-Requires iOS 18. Read-only for now: it doesn’t create or edit events.
+Requires iOS 18. Signs in with read/write Calendar access; creating and editing events is next.
 
 ## Setup
 
@@ -21,7 +21,7 @@ Requires iOS 18. Read-only for now: it doesn’t create or edit events.
 3. **Google Auth Platform → Branding / Audience**: set up the consent screen as **External**.
    - While the app is in **Testing**, add your Google account under **Test users**. Google expires sign-ins for Testing apps after 7 days.
    - To stay signed in, click **Publish app** to move it to **In production**. Without verification you’ll see an “unverified app” warning once when signing in, which is fine for personal use.
-4. **Data Access**: add the scope `https://www.googleapis.com/auth/calendar.readonly`.
+4. **Data Access**: add the scope `https://www.googleapis.com/auth/calendar` (read and write).
 5. **Clients → Create client** → type **iOS**, bundle ID `com.samrgray.thefuture`. Copy the client ID (ends in `.apps.googleusercontent.com`).
 
 ### 2. The client ID

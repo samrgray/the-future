@@ -27,7 +27,8 @@ final class GoogleAuth: NSObject, ObservableObject {
 
     let clientID: String?
 
-    static let scope = "https://www.googleapis.com/auth/calendar.readonly"
+    /// Full read/write access to calendars and events.
+    static let scope = "https://www.googleapis.com/auth/calendar"
     private static let refreshKey = "google.refreshToken"
 
     private var accessTokenValue: String?
