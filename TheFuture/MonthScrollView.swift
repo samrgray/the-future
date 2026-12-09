@@ -199,50 +199,10 @@ struct MonthScrollView: View {
                     }
                 }
             }
-            // The bar with the title and buttons sits at the bottom, within thumb reach.
             .toolbar(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItemGroup(placement: .bottomBar) {
-                    Button {
-                        setMenu(open: true)
-                    } label: {
-                        Image(systemName: "line.3.horizontal")
-                    }
-                    .accessibilityLabel("Menu")
-
-                    Spacer()
-
-                    Button {
-                        jumpToToday()
-                    } label: {
-                        Text(title)
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                    .accessibilityHint("Jumps to today")
-
-                    Spacer()
-
-                    if store.isLoading {
-                        ProgressView()
-                    }
-                    Button {
-                        fitMonth()
-                    } label: {
-                        Image(systemName: "rectangle.expand.vertical")
-                    }
-                    .accessibilityLabel("Fit month to screen")
-                    Button {
-                        startNewEvent()
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("New event")
-                    .disabled(store.defaultCalendarID == nil)
-                }
-            }
+            // The bar with the title and buttons sits at the bottom, within thumb reach, on a
+            // solid background. The grid ends at its top edge, which fit month lines up with.
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
             .overlay(alignment: .bottom) { errorBanner }
             .onAppear { store.ensureLoaded(around: topWeek ?? todayAnchor) }
             .onChange(of: topWeek) { _, week in
@@ -270,6 +230,60 @@ struct MonthScrollView: View {
                         .environmentObject(store)
                 }
             }
+        }
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 22) {
+            Button {
+                setMenu(open: true)
+            } label: {
+                Image(systemName: "line.3.horizontal")
+            }
+            .accessibilityLabel("Menu")
+
+            Spacer(minLength: 0)
+
+            Button {
+                jumpToToday()
+            } label: {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .accessibilityHint("Jumps to today")
+
+            Spacer(minLength: 0)
+
+            if store.isLoading {
+                ProgressView()
+            }
+            Button {
+                fitMonth()
+            } label: {
+                Image(systemName: "rectangle.expand.vertical")
+            }
+            .accessibilityLabel("Fit month to screen")
+            Button {
+                startNewEvent()
+            } label: {
+                Image(systemName: "plus")
+            }
+            .accessibilityLabel("New event")
+            .disabled(store.defaultCalendarID == nil)
+        }
+        .font(.system(size: 19, weight: .medium))
+        .padding(.horizontal, 20)
+        .frame(height: 50)
+        .frame(maxWidth: .infinity)
+        .background {
+            Color.bottomBar
+                .ignoresSafeArea(edges: .bottom)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(Color.gridLine).frame(height: 0.5)
+                }
         }
     }
 
@@ -364,11 +378,13 @@ struct MonthScrollView: View {
         let weekCount = CGFloat(cal.dayCount(from: first, to: lastDay) / 7 + 1)
         let available = visibleGridHeight
 
-        // The month takes its label gap plus one row per week. The gap grows with the row
-        // height, so settle the two together.
-        var height = available / weekCount
-        for _ in 0..<6 {
-            height = (available - RowMetrics.monthGap(for: height)) / weekCount
+        // The month takes its label gap plus one row per week, so its last week's bottom
+        // meets the bar. The gap depends on the row height, so find the gap size that
+        // agrees with the row height it leaves.
+        var height = (available - RowMetrics.monthGap(for: available / weekCount)) / weekCount
+        // The gap is a whole number of points, so try each size.
+        if let gap = (0...200).map(CGFloat.init).first(where: { RowMetrics.monthGap(for: (available - $0) / weekCount) == $0 }) {
+            height = (available - gap) / weekCount
         }
         height = min(max(height, RowMetrics.minRowHeight), RowMetrics.maxRowHeight)
 
@@ -378,10 +394,11 @@ struct MonthScrollView: View {
             topWeek = first
         }
         UserDefaults.standard.set(Double(height), forKey: Self.heightKey)
-        // In case the resize nudged the scroll position, land on the month's first week.
+        // The resize can leave the scroll position a little off, so once the rows have
+        // settled, put the month's first week exactly at the top.
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(450))
-            if topWeek != first { topWeek = first }
+            withAnimation(.snappy) { scrollProxy?.scrollTo(first, anchor: .top) }
         }
     }
 

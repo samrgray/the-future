@@ -51,6 +51,8 @@ extension Color {
     static let alternateMonth = Color.faded(.label, by: 0.955)
     /// The gap where a new month starts: darker than either month's shade.
     static let monthGap = Color.faded(.label, by: 0.91)
+    /// The bottom bar's solid background, a step off both month shades.
+    static let bottomBar = Color(uiColor: .secondarySystemBackground)
     static let gridLine = Color.faded(.label, by: 0.85)
     static let dimmedText = Color.faded(.label, by: 0.5)
     /// Side menu background: a step darker (light mode) or lighter (dark mode)
