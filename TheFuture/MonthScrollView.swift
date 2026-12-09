@@ -11,6 +11,12 @@ enum PaneContent: Equatable {
     case day(Date)
 }
 
+/// Where each laid-out week row sits in the scroll view's visible area. A reference
+/// type, so updating it while scrolling doesn't redraw the month.
+final class RowFrames {
+    var byWeek: [Date: CGRect] = [:]
+}
+
 /// Continuous, vertically scrolling month view. Pinch to change week height.
 struct MonthScrollView: View {
     @EnvironmentObject private var store: EventStore
@@ -29,8 +35,12 @@ struct MonthScrollView: View {
     /// doesn't also open the day in the pane.
     @State private var holding = false
     @State private var holdEndedAt: Date?
+    @State private var rowFrames = RowFrames()
+    @State private var viewportFrame: CGRect = .zero
+    @State private var screenHeight: CGFloat = 0
 
     private static let heightKey = "weekRowHeight"
+    private static let viewportSpace = "monthViewport"
     private let weeks: [Date]
     private let todayAnchor: Date
     private let cal = Calendar.current
@@ -54,6 +64,10 @@ struct MonthScrollView: View {
             let shown = menuOffset(width: width)
 
             ZStack(alignment: .topLeading) {
+                Color.clear
+                    .ignoresSafeArea()
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { screenHeight = $0 }
+
                 SettingsView(onClose: { setMenu(open: false) })
                     .environmentObject(store)
                     .environmentObject(auth)
@@ -135,8 +149,8 @@ struct MonthScrollView: View {
                                     height: rowHeight,
                                     monthGap: RowMetrics.monthGap(for: rowHeight),
                                     colors: { store.colors(for: $0) },
-                                    onSelect: { show(.event($0)) },
-                                    onShowDay: { show(.day($0)) },
+                                    onSelect: { show(.event($0), week: week) },
+                                    onShowDay: { show(.day($0), week: week) },
                                     onHoldDay: { holdDay($0) },
                                     onHoldEnded: {
                                         holding = false
@@ -144,11 +158,17 @@ struct MonthScrollView: View {
                                     }
                                 )
                                 .id(week)
+                                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.viewportSpace)) }) {
+                                    rowFrames.byWeek[week] = $0
+                                }
+                                .onDisappear { rowFrames.byWeek[week] = nil }
                             }
                         }
                         .scrollTargetLayout()
                     }
                     // Snap so a week row's top edge always lands at the top.
+                    .coordinateSpace(.named(Self.viewportSpace))
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { viewportFrame = $0 }
                     .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
                     .scrollPosition(id: $topWeek, anchor: .top)
                     .gesture(pinch)
@@ -233,11 +253,32 @@ struct MonthScrollView: View {
         }
     }
 
-    private func show(_ content: PaneContent) {
+    private func show(_ content: PaneContent, week: Date) {
         if holding { return }
         if let ended = holdEndedAt, Date().timeIntervalSince(ended) < 0.4 { return }
-        if pane == nil { paneDetent = .medium }
+        if pane == nil {
+            paneDetent = .medium
+            revealAbovePane(week)
+        }
         pane = content
+    }
+
+    /// If the tapped week would end up under the half-height pane, scroll the month up
+    /// as the pane opens so the week sits just above it. Snaps to a row's top edge, like
+    /// a normal scroll.
+    private func revealAbovePane(_ week: Date) {
+        guard let tapped = rowFrames.byWeek[week], screenHeight > 0, viewportFrame.height > 0 else { return }
+        // The medium detent covers about the bottom half of the screen.
+        let paneTop = screenHeight / 2 - viewportFrame.minY - 8
+        let overlap = tapped.maxY - paneTop
+        guard overlap > 0 else { return }
+
+        // The first row far enough down that putting it at the top lifts the tapped week clear.
+        let rows = rowFrames.byWeek
+            .filter { $0.value.minY >= overlap && $0.value.minY <= tapped.minY }
+            .min { $0.value.minY < $1.value.minY }
+        let newTop = rows?.key ?? week
+        withAnimation(.snappy) { topWeek = newTop }
     }
 
     /// Holding a day opens the editor for a new event on it.
