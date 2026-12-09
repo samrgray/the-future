@@ -33,6 +33,14 @@ struct SettingsView: View {
                     }
                 }
 
+                if !store.syncReport.isEmpty {
+                    Section("Last sync") {
+                        Text(store.syncReport.joined(separator: "\n"))
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+
                 Section("Calendars") {
                     ForEach(store.calendars) { calendar in
                         Toggle(isOn: binding(for: calendar)) {

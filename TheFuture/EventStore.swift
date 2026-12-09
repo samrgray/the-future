@@ -9,6 +9,8 @@ final class EventStore: ObservableObject {
     }
     @Published private(set) var eventsByWeek: [Date: [CalendarEvent]] = [:]
     @Published private(set) var isLoading = false
+    /// What the last sync got from Google, for diagnosing missing events.
+    @Published private(set) var syncReport: [String] = []
     @Published var errorMessage: String?
     /// When events last came back from Google without errors.
     @Published private(set) var lastSynced: Date? {
@@ -243,6 +245,7 @@ final class EventStore: ObservableObject {
         guard force || Date().timeIntervalSince(lastRefresh) > 120 else { return }
         lastRefresh = Date()
         freshChunks.removeAll()
+        if force { syncReport = ["Sync started \(Date().formatted(date: .omitted, time: .standard))"] }
         await loadCalendars()
         await loadAround(anchor)
     }
@@ -328,14 +331,20 @@ final class EventStore: ObservableObject {
         var events: [CalendarEvent] = []
         var failed: Set<String> = []
         var firstError: Error?
+        var report = ["\(start.formatted(.dateTime.month(.abbreviated).year())) to \(end.formatted(.dateTime.month(.abbreviated).year())):"]
         for (id, result) in results {
+            let name = calendarsByID[id]?.name ?? id
             switch result {
-            case .success(let batch): events += batch
+            case .success(let batch):
+                events += batch
+                report.append("  \(name): \(batch.count) events")
             case .failure(let error):
                 failed.insert(id)
                 firstError = firstError ?? error
+                report.append("  \(name): failed, \(error.localizedDescription)")
             }
         }
+        defer { syncReport += report }
 
         if let firstError, failed.count == calendarIDs.count {
             handle(firstError)
@@ -350,6 +359,11 @@ final class EventStore: ObservableObject {
             if let event = edit.event, chunkKey(event.start) <= key, key <= chunkKey(event.lastMoment) {
                 events.append(event)
             }
+        }
+        let kept = Set(events.map(\.id))
+        for gone in (chunks[key] ?? []) where !kept.contains(gone.id) {
+            let name = calendarsByID[gone.calendarID]?.name ?? gone.calendarID
+            report.append("  Removed “\(gone.title)” on \(gone.start.formatted(date: .abbreviated, time: .shortened)) from \(name)")
         }
         chunks[key] = events
         if failed.isEmpty {
