@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Sync, calendar visibility and sign-out.
+/// Sync, calendar visibility and sign-out, shown in the side menu.
 struct SettingsView: View {
     @EnvironmentObject private var store: EventStore
     @EnvironmentObject private var auth: GoogleAuth
-    @Environment(\.dismiss) private var dismiss
+    var onClose: () -> Void = {}
     @State private var syncing = false
 
     var body: some View {
@@ -65,15 +65,20 @@ struct SettingsView: View {
                     Button("Sign out of Google", role: .destructive) {
                         store.clear()
                         auth.signOut()
-                        dismiss()
+                        onClose()
                     }
                 }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        onClose()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Close menu")
                 }
             }
         }

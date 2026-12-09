@@ -15,7 +15,7 @@ struct MonthScrollView: View {
     @State private var topWeek: Date?
     @State private var selectedEvent: CalendarEvent?
     @State private var selectedDay: DaySelection?
-    @State private var showingSettings = false
+    @State private var menuOpen = false
     @State private var newEventDay: DaySelection?
 
     private static let heightKey = "weekRowHeight"
@@ -37,6 +37,47 @@ struct MonthScrollView: View {
     }
 
     var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                calendarView
+                    // Swipe right anywhere on the calendar to open the menu.
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 25).onEnded { value in
+                            let dx = value.translation.width, dy = value.translation.height
+                            if dx > 70, dx > abs(dy) * 1.5 { setMenu(open: true) }
+                        }
+                    )
+
+                if menuOpen {
+                    Color.black.opacity(0.35)
+                        .ignoresSafeArea()
+                        .onTapGesture { setMenu(open: false) }
+                        .transition(.opacity)
+                        .zIndex(1)
+
+                    SettingsView(onClose: { setMenu(open: false) })
+                        .environmentObject(store)
+                        .environmentObject(auth)
+                        .frame(width: min(340, geo.size.width * 0.85))
+                        .frame(maxHeight: .infinity)
+                        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+                        .gesture(
+                            DragGesture(minimumDistance: 25).onEnded { value in
+                                if value.translation.width < -60 { setMenu(open: false) }
+                            }
+                        )
+                        .transition(.move(edge: .leading))
+                        .zIndex(2)
+                }
+            }
+        }
+    }
+
+    private func setMenu(open: Bool) {
+        withAnimation(.snappy) { menuOpen = open }
+    }
+
+    private var calendarView: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 WeekdayHeader()
@@ -70,7 +111,13 @@ struct MonthScrollView: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button {
+                        setMenu(open: true)
+                    } label: {
+                        Image(systemName: "line.3.horizontal")
+                    }
+                    .accessibilityLabel("Menu")
                     Button("Today") {
                         withAnimation(.snappy) { topWeek = todayAnchor }
                     }
@@ -79,12 +126,6 @@ struct MonthScrollView: View {
                     if store.isLoading {
                         ProgressView()
                     }
-                    Button {
-                        showingSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .accessibilityLabel("Settings")
                     Button {
                         newEventDay = DaySelection(date: Date())
                     } label: {
@@ -116,11 +157,6 @@ struct MonthScrollView: View {
                     EventEditorView(newOn: day.date, calendarID: calendarID)
                         .environmentObject(store)
                 }
-            }
-            .sheet(isPresented: $showingSettings) {
-                SettingsView()
-                    .environmentObject(store)
-                    .environmentObject(auth)
             }
         }
     }
