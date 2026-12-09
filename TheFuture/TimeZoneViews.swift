@@ -78,8 +78,6 @@ struct TimeZoneOptionsView: View {
                         draft.setEndTimeZone($0)
                     }
                 }
-            } footer: {
-                Text("Changing a zone keeps the time shown on the clock, so 9:00 stays 9:00 in the new zone.")
             }
 
             if draft.startZone.secondsFromGMT(for: draft.start) != TimeZone.current.secondsFromGMT(for: draft.start)
