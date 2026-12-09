@@ -25,7 +25,11 @@ struct DayEventsView: View {
                     } label: {
                         HStack(spacing: 12) {
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .fill(store.colors(for: event).background)
+                                .strokeBorder(store.colors(for: event).background, lineWidth: 1)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(event.needsResponse ? Color.clear : store.colors(for: event).background)
+                                )
                                 .frame(width: 4)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(event.title)

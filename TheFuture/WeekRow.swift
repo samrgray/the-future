@@ -355,6 +355,18 @@ struct WeekRow: View {
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(bg.opacity(0.22))
                     )
+            } else if segment.isBar && event.needsResponse {
+                // Unanswered invitation: outlined, like Google's.
+                Text(event.title)
+                    .font(.system(size: fontSize, weight: .semibold))
+                    .foregroundStyle(bg)
+                    .fadeTruncated()
+                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .strokeBorder(bg, lineWidth: 1)
+                    )
             } else if segment.isBar {
                 Text(event.title)
                     .font(.system(size: fontSize, weight: .semibold))
@@ -374,6 +386,13 @@ struct WeekRow: View {
                     .fadeTruncated()
                     .padding(.horizontal, 2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .overlay {
+                        // Unanswered invitation: a thin outline in the calendar's color.
+                        if event.needsResponse {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .strokeBorder(bg.opacity(0.8), lineWidth: 1)
+                        }
+                    }
             }
         }
         .strikethrough(event.selfDeclined)
