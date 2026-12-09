@@ -282,7 +282,7 @@ struct TimeScrubReadoutView: View {
             if readout.isHint {
                 Text("Hold the time, then drag")
                     .font(.headline)
-                Text("Up and down for the hour, sideways for minutes. Rest on a minute for single minutes.")
+                Text("Move sideways to pick hours or minutes, then up and down to change them. Rest on a minute for single minutes.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -302,9 +302,9 @@ struct TimeScrubReadoutView: View {
     }
 
     /// Every minute near the center, laid out by value. With only 15s showing,
-    /// fifteen minutes share a column and the 1s between are invisible; as
-    /// single minutes come in, the spacing grows to a column each and the 1s
-    /// fade in, around a center that doesn't move.
+    /// fifteen minutes share a row and the 1s between are invisible; as single
+    /// minutes come in, the spacing grows to a row each and the 1s fade in,
+    /// around a center that doesn't move.
     private var minuteRows: [TimeWheel.Row] {
         let center = readout.minutePosition
         let f = readout.minuteFineness
@@ -323,9 +323,7 @@ struct TimeScrubReadoutView: View {
     }
 
     private static let colonWidth: CGFloat = 14
-    /// The band covers the chosen time only: the hour (with its AM/PM), the
-    /// colon, and the chosen minute's column.
-    private static let bandWidth = TimeWheel.hourWidth + colonWidth + MinuteStrip.columnWidth
+    private static let minuteWidth: CGFloat = 50
 
     private var wheels: some View {
         HStack(spacing: 0) {
@@ -335,58 +333,29 @@ struct TimeScrubReadoutView: View {
                                      position: Double(offset) - readout.hourFraction,
                                      caption: h < 12 ? cal.amSymbol : cal.pmSymbol)
             }, width: TimeWheel.hourWidth)
+            .background { activeMark(readout.axis == .hours) }
             Text(":")
                 .font(TimeWheel.font)
                 .padding(.bottom, 4)
                 .frame(width: Self.colonWidth)
-            MinuteStrip(rows: minuteRows)
+            TimeWheel(rows: minuteRows, width: Self.minuteWidth)
+                .background { activeMark(readout.axis == .minutes) }
         }
-        .background(alignment: .leading) {
+        .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(Color(.tertiarySystemFill))
-                .frame(width: Self.bandWidth, height: TimeWheel.rowHeight)
-        }
-        // Balance the later minutes on the right with as much empty room on the
-        // left, so the chosen time sits in the middle of the card and screen.
-        .padding(.leading, MinuteStrip.columnWidth * (MinuteStrip.visibleColumns - 1))
+                .frame(height: TimeWheel.rowHeight)
+        )
     }
-}
 
-/// The minutes as a sideways strip, matching the sideways drag: the chosen
-/// minute sits just right of the colon, later minutes recede to the right,
-/// and earlier ones fade out fast to the left so they're gone before the
-/// colon. Like the hour drum, labels shrink and bunch up as they recede.
-struct MinuteStrip: View {
-    let rows: [TimeWheel.Row]
-
-    static let columnWidth: CGFloat = 44
-    /// How many columns wide the strip is; the chosen minute takes the first.
-    static let visibleColumns: CGFloat = 3
-    /// Columns to the left of the chosen minute at which a label is fully gone.
-    static let leftFadeColumns: Double = 0.55
-
-    var body: some View {
-        let width = Self.columnWidth * Self.visibleColumns
-        ZStack {
-            ForEach(rows) { row in
-                let x = row.position
-                let distance = abs(x)
-                // Rows beyond the neighbors bunch up a little, like a drum's curve.
-                let placed = (x < 0 ? -1 : 1) * (min(distance, 1) + max(distance - 1, 0) * 0.84)
-                Text(row.label)
-                    .font(TimeWheel.font)
-                    .lineLimit(1)
-                    .frame(width: Self.columnWidth, height: TimeWheel.rowHeight)
-                    .scaleEffect(x: max(0.5, 1 - 0.18 * distance), y: 1)
-                    .opacity(row.visibility * (x >= 0
-                             ? max(0, 1 - 0.45 * min(x, 1) - 0.25 * max(x - 1, 0))
-                             : max(0, 1 + x / Self.leftFadeColumns)))
-                    .position(x: Self.columnWidth / 2 + CGFloat(placed) * Self.columnWidth,
-                              y: TimeWheel.rowHeight / 2)
-            }
+    /// A slightly darker band behind the wheel that up and down will turn.
+    @ViewBuilder
+    private func activeMark(_ active: Bool) -> some View {
+        if active {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color(.tertiarySystemFill))
+                .frame(height: TimeWheel.rowHeight)
         }
-        .frame(width: width, height: TimeWheel.rowHeight)
-        .transaction { $0.animation = nil }
     }
 }
 
@@ -397,7 +366,7 @@ struct TimeWheel: View {
     struct Row: Identifiable {
         let id: Int
         let label: String
-        /// Rows from the middle; positive is later (below, or to the right).
+        /// Rows from the middle; positive is later, below.
         let position: Double
         /// Extra fade on top of the drum's own, for minutes fading in and out.
         var visibility: Double = 1

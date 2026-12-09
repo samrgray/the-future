@@ -9,18 +9,21 @@ enum TimeScrubTuning {
 
     // MARK: Direction
 
-    /// Only one direction counts at a time: up and down for hours, sideways for
-    /// minutes. The first `lockDistance` points of movement pick the direction.
+    /// Two vertical wheels, hours on the left and minutes on the right. Up and
+    /// down turns the active wheel (up is later); moving sideways picks the
+    /// wheel: left for hours, right for minutes. The first `lockDistance`
+    /// points of movement decide what the drag starts on.
     static let lockDistance: CGFloat = 10
-    /// Switching takes a strictly straight run of `switchDistance` points the
-    /// other way: no more than `straightness` points of drift per point along
-    /// the run, plus `straightSlack`. Anything more diagonal restarts the run.
+    /// Picking a wheel sideways takes a strictly straight run of
+    /// `switchDistance` points: no more than `straightness` points of vertical
+    /// drift per point sideways, plus `straightSlack`. Anything more diagonal
+    /// restarts the run.
     static let switchDistance: CGFloat = 24
     static let straightness: CGFloat = 0.2  // about 11°
     static let straightSlack: CGFloat = 3
-    /// While dragging one part, movement heading more than this far off its
-    /// direction (drift per point along; 0.7 is about 35°) is ignored, so the
-    /// curve of a turn toward the other direction can't change it.
+    /// While turning a wheel, movement heading more than this far off vertical
+    /// (sideways per point up or down; 0.7 is about 35°) is ignored, so moving
+    /// over to the other wheel can't turn this one.
     static let turnGate: Double = 0.7
 
     // MARK: Hours (vertical)
@@ -29,15 +32,12 @@ enum TimeScrubTuning {
     /// midnight and back).
     static let hourPoints: CGFloat = 14
 
-    // MARK: Minutes (horizontal)
+    // MARK: Minutes
 
-    /// Minutes move in 15s, `coarsePoints` per step, at any speed. Minutes loop
-    /// within the hour (:59 wraps to :00) and never change the hour.
+    /// Minutes move in 15s, `coarsePoints` per step, at any speed. Up is later.
+    /// Minutes loop within the hour (:59 wraps to :00) and never change the hour.
     static let coarseMinutes = 15
     static let coarsePoints: CGFloat = 16
-    /// -1: dragging right goes earlier, so the minute strip (later minutes on
-    /// the right) moves with the finger. 1: right is later.
-    static let minuteDragDirection: CGFloat = -1
     /// Resting on a minute for `fineAfterPause` switches to single minutes,
     /// `finePoints` per step, for the rest of the drag.
     static let fineAfterPause: TimeInterval = 0.7
@@ -79,7 +79,7 @@ struct TimeScrubber {
 
     private(set) var hour: Int
     private(set) var minute: Int
-    /// Which part the drag is changing; nil until the finger has moved enough to tell.
+    /// The active wheel; nil until the finger has moved enough to tell.
     private(set) var axis: Axis?
     /// 15, or 1 after resting on a minute.
     private(set) var stepMinutes = T.coarseMinutes
@@ -184,41 +184,41 @@ struct TimeScrubber {
             unlocked.width += dx
             unlocked.height += dy
             if hypot(unlocked.width, unlocked.height) >= T.lockDistance {
-                // The movement that picked the direction counts toward it.
                 if abs(unlocked.width) >= abs(unlocked.height) {
-                    lock(.minutes)
-                    moveMinutes(by: T.minuteDragDirection * unlocked.width)
+                    // Sideways first picks a wheel without turning it.
+                    lock(unlocked.width > 0 ? .minutes : .hours)
                 } else {
+                    // Up or down first turns the hours, counting that movement.
                     lock(.hours)
                     moveHours(by: unlocked.height)
                 }
             }
         case let current?:
-            let (along, other) = current == .hours ? (dy, dx) : (dx, dy)
-            runOther += other
-            runSame += along
+            runOther += dx
+            runSame += dy
             if abs(runSame) > abs(runOther) * T.straightness + T.straightSlack {
                 startRun()
             }
             if abs(runOther) >= T.switchDistance {
-                let next: Axis = current == .hours ? .minutes : .hours
+                let next: Axis = runOther > 0 ? .minutes : .hours
                 // Undo whatever the turn itself did to the part being left.
                 hourTravel = runStart.hourTravel
                 hourSteps = runStart.hourSteps
                 minute = runStart.minute
                 pending = runStart.pending
                 hour = ((baseHour + hourSteps) % 24 + 24) % 24
-                // The new part starts from rest: the run that made the switch
-                // doesn't count toward it, so the first move is a single step.
-                lock(next)
+                // The wheel picked starts from rest: the sideways run doesn't
+                // turn it. Moving toward the wheel already active changes nothing.
+                if next != current {
+                    lock(next)
+                } else {
+                    startRun()
+                }
             } else {
                 // Only movement heading along this part's direction counts; a
                 // curve toward the other direction is a turn, not a change.
-                let (v, w) = current == .hours
-                    ? (abs(velocity.dy), abs(velocity.dx))
-                    : (abs(velocity.dx), abs(velocity.dy))
-                if Double(w) <= Double(v) * T.turnGate {
-                    if current == .hours { moveHours(by: dy) } else { moveMinutes(by: T.minuteDragDirection * dx) }
+                if Double(abs(velocity.dx)) <= Double(abs(velocity.dy)) * T.turnGate {
+                    if current == .hours { moveHours(by: dy) } else { moveMinutes(by: dy) }
                 }
             }
         }
