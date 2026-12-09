@@ -7,8 +7,9 @@ final class ScrollOffset {
     var touching = false
 }
 
-/// Snaps the month so a week row's top edge lands at the top, and keeps flicks short:
-/// a light flick moves one week, a firmer one a few, and only a hard fling runs far.
+/// Snaps the month so a week row's top edge lands at the top. Flicks travel nearly as
+/// far as a plain scroll view's, with a slight pull back so they don't slide a week past.
+/// (Build 139 kept only a quarter of the travel, which felt far too abrupt.)
 /// Rows aren't all the same height (a week holding a 1st has the month's label gap on
 /// top), so the snap points come from the laid-out rows, not from a fixed row height.
 struct WeekSnapBehavior: ScrollTargetBehavior {
@@ -19,12 +20,12 @@ struct WeekSnapBehavior: ScrollTargetBehavior {
     let monthGap: CGFloat
 
     /// How much of the system's projected travel a flick keeps, up to `softTravel`.
-    private static let shortFactor: CGFloat = 0.25
+    private static let shortFactor: CGFloat = 0.85
     /// Projected travel past this keeps more, so a hard fling still covers months.
     private static let softTravel: CGFloat = 1500
-    private static let longFactor: CGFloat = 0.6
+    private static let longFactor: CGFloat = 1.0
     /// A row only counts as reached once the damped travel gets this far into it.
-    private static let reachShare: CGFloat = 0.75
+    private static let reachShare: CGFloat = 0.6
 
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
         let start = offset.y
