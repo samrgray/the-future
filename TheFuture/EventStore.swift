@@ -346,39 +346,26 @@ final class EventStore: ObservableObject {
             return
         }
 
-        let results = await withTaskGroup(of: (String, Result<[CalendarEvent], Error>).self) { group in
-            for id in calendarIDs {
-                group.addTask {
-                    do {
-                        return (id, .success(try await api.events(calendarID: id, from: start, to: end, palette: palette)))
-                    } catch {
-                        return (id, .failure(error))
-                    }
-                }
-            }
-            var all: [(String, Result<[CalendarEvent], Error>)] = []
-            for await result in group { all.append(result) }
-            return all
-        }
+        var report = ["\(start.formatted(.dateTime.month(.abbreviated).year())) to \(end.formatted(.dateTime.month(.abbreviated).year())), \(calendarIDs.count) calendars:"]
+        defer { syncReport += report }
 
+        // One calendar at a time: there are only a few, and it keeps every
+        // answer accounted for before anything cached is replaced.
         var events: [CalendarEvent] = []
         var failed: Set<String> = []
         var firstError: Error?
-        var report = ["\(start.formatted(.dateTime.month(.abbreviated).year())) to \(end.formatted(.dateTime.month(.abbreviated).year())):"]
-        for (id, result) in results {
+        for id in calendarIDs {
             let name = calendarsByID[id]?.name ?? id
-            switch result {
-            case .success(let batch):
+            do {
+                let batch = try await api.events(calendarID: id, from: start, to: end, palette: palette)
                 events += batch
                 report.append("  \(name): \(batch.count) events")
-            case .failure(let error):
+            } catch {
                 failed.insert(id)
                 firstError = firstError ?? error
                 report.append("  \(name): failed, \(error.localizedDescription)")
             }
         }
-        defer { syncReport += report }
-
         if let firstError, failed.count == calendarIDs.count {
             handle(firstError)
             return
