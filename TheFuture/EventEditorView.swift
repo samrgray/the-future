@@ -105,9 +105,8 @@ struct EventEditorView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .environment(\.timeZone, draft.isAllDay ? .current : draft.startZone)
-                    if !draft.isAllDay {
-                        durationRow
-                    }
+                    // Starts and Ends read as one block: no divider between them.
+                    .listRowSeparator(.hidden, edges: .bottom)
                     // The label on top, then the date and time from the left, so the
                     // time field sits near the middle of the screen with room to drag
                     // either way.
@@ -121,11 +120,21 @@ struct EventEditorView: View {
                             .labelsHidden()
                             if !draft.isAllDay {
                                 DragTimeField(label: "Ends", time: draft.end, isInvalid: endsBeforeStart, onChange: { draft.end = $0 }, scrub: timeScrub)
+                                    // The duration and its link sit on the "Ends" line,
+                                    // centered over the time fields, without taking any
+                                    // room of their own.
+                                    .overlay(alignment: .top) {
+                                        durationRow
+                                            .fixedSize()
+                                            .frame(height: Self.durationHeight)
+                                            .offset(y: -(Self.durationHeight + 8))
+                                    }
                             }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .environment(\.timeZone, draft.isAllDay ? .current : draft.endZone)
+                    .listRowSeparator(.hidden, edges: .top)
                     if !draft.isAllDay {
                         NavigationLink {
                             TimeZoneOptionsView(draft: $draft)
@@ -205,8 +214,6 @@ struct EventEditorView: View {
                 }
             }
             .scrollDisabled(timeScrub.isDragging || durationDrag != nil)
-            // Lets the duration row be shorter than a standard row.
-            .environment(\.defaultMinListRowHeight, 20)
             .overlay(alignment: .top) {
                 ZonedTimeScrubOverlay(state: timeScrub, startZone: draft.startZone, endZone: draft.endZone)
             }
@@ -300,14 +307,13 @@ struct EventEditorView: View {
 
     /// The event's length, with a link that keeps it when the start moves.
     private var durationRow: some View {
-        HStack(spacing: 10) {
-            Spacer()
+        HStack(spacing: 6) {
             Text(Self.durationText(from: draft.start, to: draft.end))
                 .font(.subheadline)
                 .monospacedDigit()
                 .foregroundStyle(endsBeforeStart ? Color.red : durationDrag != nil ? Color.primary : Color.secondary)
                 .padding(.vertical, 4)
-                .padding(.leading, 40)
+                .padding(.horizontal, 12)
                 .contentShape(Rectangle())
                 .highPriorityGesture(durationDragGesture)
                 .accessibilityAdjustableAction { direction in
@@ -335,10 +341,10 @@ struct EventEditorView: View {
             .accessibilityLabel(durationLinked ? "Duration linked" : "Duration unlinked")
             .accessibilityHint("Toggles whether changing the start moves the end")
         }
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-        .frame(height: 26)
     }
+
+    /// The height of the "Ends" label's line, which the duration shares.
+    private static let durationHeight: CGFloat = 22
 
     private var currentDurationMinutes: Int {
         Int((draft.end.timeIntervalSince(draft.start) / 60).rounded())
