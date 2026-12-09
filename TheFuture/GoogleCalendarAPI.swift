@@ -279,14 +279,15 @@ struct GoogleCalendarAPI: Sendable {
 
     // MARK: - Mapping
 
-    private static let dayFormatter: DateFormatter = {
+    /// Made fresh, so all-day dates follow the iPhone's current time zone.
+    private static var dayFormatter: DateFormatter {
         let f = DateFormatter()
         f.calendar = Calendar(identifier: .gregorian)
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = .current
         f.dateFormat = "yyyy-MM-dd"
         return f
-    }()
+    }
 
     private static func parse(_ value: APIDate) -> Date? {
         if let day = value.date { return dayFormatter.date(from: day) }

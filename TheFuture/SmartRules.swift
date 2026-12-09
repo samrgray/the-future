@@ -101,7 +101,8 @@ final class SmartRules: ObservableObject {
     nonisolated private static let recordKey = "futureRule"
 
     private let api: GoogleCalendarAPI
-    private let cal = Calendar.current
+    /// Read fresh each time, so a change of the iPhone's time zone applies.
+    private var cal: Calendar { Calendar.current }
     private var calendarID: String?
     private var lastSync = Date.distantPast
     private var syncing = false

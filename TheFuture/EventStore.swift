@@ -29,7 +29,10 @@ final class EventStore: ObservableObject {
     private let api: GoogleCalendarAPI
     /// Series the app generates itself (see SmartRules).
     let rules: SmartRules
-    private let cal = Calendar.current
+    /// Read fresh each time, so a change of the iPhone's time zone applies.
+    private var cal: Calendar { Calendar.current }
+    /// Bumped when the time zone changes, so fetches begun before it are dropped.
+    private var zoneGeneration = 0
     private var calendarsByID: [String: GCalendar] = [:]
     private var palette: [String: EventColor] = [:]
     private var chunks: [Int: [CalendarEvent]] = [:]
@@ -499,6 +502,18 @@ final class EventStore: ObservableObject {
         await loadAround(anchor)
     }
 
+    /// The iPhone's time zone changed: days and all-day dates were worked
+    /// out on the old zone's clock, so drop them and fetch again.
+    func timeZoneChanged() async {
+        zoneGeneration += 1
+        chunks = [:]
+        freshChunks = []
+        localEdits = []
+        rebuildIndex()
+        saveCache()
+        await refresh(force: true)
+    }
+
     func ensureLoaded(around date: Date) {
         anchor = date
         Task { await loadAround(date) }
@@ -558,6 +573,7 @@ final class EventStore: ObservableObject {
 
         let (start, end) = chunkRange(key)
         let startedAt = Date()
+        let generation = zoneGeneration
         let api = api
         let palette = palette
         let calendarIDs = calendars.map(\.id)
@@ -586,6 +602,8 @@ final class EventStore: ObservableObject {
                 report.append("  \(name): failed, \(error.localizedDescription)")
             }
         }
+        // The time zone changed mid-fetch: these days are on the old clock.
+        guard generation == zoneGeneration else { return }
         if let firstError, failed.count == calendarIDs.count {
             handle(firstError)
             return
@@ -660,6 +678,8 @@ final class EventStore: ObservableObject {
         var calendars: [GCalendar]
         var palette: [String: EventColor]
         var chunks: [Int: [CalendarEvent]]
+        /// The zone the chunks were worked out in; they're dropped in another.
+        var timeZone: String?
     }
 
     private static let cacheQueue = DispatchQueue(label: "EventStore.cache", qos: .utility)
@@ -674,14 +694,14 @@ final class EventStore: ObservableObject {
               let cache = try? JSONDecoder().decode(Cache.self, from: data) else { return }
         calendars = cache.calendars
         palette = cache.palette
-        chunks = cache.chunks
+        if cache.timeZone == TimeZone.current.identifier { chunks = cache.chunks }
         // Cached calendars are good enough to start fetching events with.
         calendarsLoaded = !cache.calendars.isEmpty
         rebuildIndex()
     }
 
     private func saveCache() {
-        guard let data = try? JSONEncoder().encode(Cache(calendars: calendars, palette: palette, chunks: chunks)) else { return }
+        guard let data = try? JSONEncoder().encode(Cache(calendars: calendars, palette: palette, chunks: chunks, timeZone: TimeZone.current.identifier)) else { return }
         let url = Self.cacheURL
         // A serial queue, so an older snapshot can never land after a newer one.
         Self.cacheQueue.async {
