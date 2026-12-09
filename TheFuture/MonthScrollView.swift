@@ -51,6 +51,8 @@ struct MonthScrollView: View {
     @State private var holdOpenedAt: Date?
     @State private var scrollProxy: ScrollViewProxy?
     @State private var screenHeight: CGFloat = 0
+    /// When on, a scroll that settles with a month's first week at the top fits that month.
+    @State private var autoFit = UserDefaults.standard.bool(forKey: "autoFitMonth")
     @AppStorage(BottomBarSettings.showNewEventButtonKey) private var showNewEventButton = true
 
     private static let heightKey = "weekRowHeight"
@@ -190,6 +192,7 @@ struct MonthScrollView: View {
                     }
                     .onScrollPhaseChange { _, phase in
                         scrollOffset.touching = phase == .interacting
+                        if phase == .idle { autoFitIfAtMonthStart() }
                     }
                     .scrollTargetBehavior(WeekSnapBehavior(
                         offset: scrollOffset,
@@ -270,12 +273,26 @@ struct MonthScrollView: View {
             if store.isLoading {
                 ProgressView()
             }
-            Button {
-                fitMonth()
-            } label: {
-                Image(systemName: "rectangle.expand.vertical")
-            }
-            .accessibilityLabel("Fit month to screen")
+            // Tap to fit the month in view. Hold to turn auto-fit on or off; a dot shows it's on.
+            Image(systemName: "rectangle.expand.vertical")
+                .foregroundStyle(Color.accentColor)
+                .overlay(alignment: .topTrailing) {
+                    if autoFit {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 6, height: 6)
+                            .offset(x: 5, y: -3)
+                    }
+                }
+                .padding(6)
+                .contentShape(Rectangle())
+                .onTapGesture { fitMonth() }
+                .onLongPressGesture(minimumDuration: 0.5) { toggleAutoFit() }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("Fit month to screen")
+                .accessibilityValue(autoFit ? "Auto-fit on" : "Auto-fit off")
+                .accessibilityAction { fitMonth() }
+                .accessibilityAction(named: autoFit ? "Turn off auto-fit" : "Turn on auto-fit") { toggleAutoFit() }
             if showNewEventButton {
                 Button {
                     startNewEvent()
@@ -390,7 +407,32 @@ struct MonthScrollView: View {
     /// exactly fills the grid, with its first week at the top. Closes the pane first,
     /// since the pane would cover half of the month.
     private func fitMonth() {
-        guard let month = mostlyVisibleMonth(), visibleGridHeight > 0 else { return }
+        guard let month = mostlyVisibleMonth() else { return }
+        fit(month, closingPane: true)
+    }
+
+    private func toggleAutoFit() {
+        autoFit.toggle()
+        UserDefaults.standard.set(autoFit, forKey: "autoFitMonth")
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        if autoFit { fitMonth() }
+    }
+
+    /// With auto-fit on, once a scroll settles with a month's first week at the top,
+    /// fit that month. Left alone while the pane or menu is open, or during a pinch.
+    private func autoFitIfAtMonthStart() {
+        guard autoFit, pane == nil, !menuOpen, pinchStartHeight == nil,
+              let week = topWeek,
+              let top = rowFrames.byWeek[week], abs(top.minY) < 2,
+              let firstDay = (0..<7).compactMap({ cal.date(byAdding: .day, value: $0, to: week) })
+                .first(where: { cal.component(.day, from: $0) == 1 }),
+              let month = cal.dateInterval(of: .month, for: firstDay)
+        else { return }
+        fit(month, closingPane: false)
+    }
+
+    private func fit(_ month: DateInterval, closingPane: Bool) {
+        guard visibleGridHeight > 0 else { return }
         let first = cal.weekStart(for: month.start)
         let lastDay = cal.date(byAdding: .day, value: -1, to: month.end) ?? month.start
         let weekCount = CGFloat(cal.dayCount(from: first, to: lastDay) / 7 + 1)
@@ -411,8 +453,10 @@ struct MonthScrollView: View {
             height = (available - gapCount * gap) / weekCount
         }
         height = min(max(height, RowMetrics.minRowHeight), RowMetrics.maxRowHeight)
+        // Already fitted, as when the settle after a fit's own scroll lands here again.
+        if !closingPane, abs(height - rowHeight) < 0.5 { return }
 
-        pane = nil
+        if closingPane { pane = nil }
         withAnimation(.snappy) {
             rowHeight = height
             topWeek = first
