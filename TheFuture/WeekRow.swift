@@ -180,7 +180,6 @@ struct WeekRow: View {
                         .minimumScaleFactor(0.5)
                         .frame(width: colWidth - 4, height: gap)
                         .offset(x: CGFloat(col) * colWidth + 2)
-                        .offset(x: CGFloat(col) * colWidth)
                         .allowsHitTesting(false)
                 }
 
