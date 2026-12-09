@@ -196,15 +196,15 @@ struct TimeScrubber {
             }
             if abs(runOther) >= T.switchDistance {
                 let next: Axis = current == .hours ? .minutes : .hours
-                let carried = runOther
                 // Undo whatever the turn itself did to the part being left.
                 hourTravel = runStart.hourTravel
                 hourSteps = runStart.hourSteps
                 minute = runStart.minute
                 pending = runStart.pending
                 hour = ((baseHour + hourSteps) % 24 + 24) % 24
+                // The new part starts from rest: the run that made the switch
+                // doesn't count toward it, so the first move is a single step.
                 lock(next)
-                if next == .hours { moveHours(by: carried) } else { moveMinutes(by: carried) }
             } else {
                 // Only movement heading along this part's direction counts; a
                 // curve toward the other direction is a turn, not a change.
