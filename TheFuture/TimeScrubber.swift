@@ -106,6 +106,11 @@ struct TimeScrubber {
         last = point
         lastTime = time
         lastMoving = time
+        // A minute that isn't a multiple of 5 starts in single minutes.
+        if minute % T.coarseMinutes != 0 {
+            stepMinutes = 1
+            fineness = 1
+        }
     }
 
     /// How far the hour wheel sits between rows, from -0.5 to 0.5 (positive is

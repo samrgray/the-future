@@ -132,8 +132,12 @@ struct DragTimeField: View {
                 minutePosition: scrubber.minutePosition, minuteFineness: scrubber.fineness
             ))
         }
-        scrub.set(TimeScrubReadout(label: label, time: time, stepMinutes: TimeScrubTuning.coarseMinutes,
-                                   minutePosition: Double(cal.component(.minute, from: time))))
+        // A minute that isn't a multiple of 5 opens in single minutes.
+        let minute = cal.component(.minute, from: time)
+        let fine = minute % TimeScrubTuning.coarseMinutes != 0
+        scrub.set(TimeScrubReadout(label: label, time: time,
+                                   stepMinutes: fine ? 1 : TimeScrubTuning.coarseMinutes,
+                                   minutePosition: Double(minute), minuteFineness: fine ? 1 : 0))
     }
 
     private func end() {
@@ -333,6 +337,7 @@ struct HourWheel: View {
 
     /// Width per hour; labels are centered in it, so the hours are evenly spaced.
     static let columnWidth: CGFloat = 40
+    static let captionHeight: CGFloat = 14
     /// Columns shown to the left of the chosen hour, fading out.
     static let leftColumns: Double = 2.2
     /// Columns to the right of the chosen hour at which a label is fully gone.
@@ -345,20 +350,19 @@ struct HourWheel: View {
         ZStack(alignment: .trailing) {
             ForEach(rows) { row in
                 let x = Self.laterOnLeft ? -row.position : row.position
-                Text(row.label)
-                    .font(TimeWheel.font)
-                    .frame(width: Self.columnWidth)
-                    .overlay(alignment: .bottom) {
-                        if let caption = row.caption {
-                            // Below the digits without taking layout room, so
-                            // the digits stay level with the minutes.
-                            Text(caption)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .fixedSize()
-                                .offset(y: 15)
-                        }
-                    }
+                // Every hour carries its AM or PM in a band below the digits, with
+                // a matching empty band above so the digits stay level with the minutes.
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: Self.captionHeight)
+                    Text(row.label)
+                        .font(TimeWheel.font)
+                        .frame(width: Self.columnWidth, height: TimeWheel.rowHeight)
+                    Text(row.caption ?? "")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .frame(width: Self.columnWidth, height: Self.captionHeight, alignment: .top)
+                }
                     .opacity(x >= 0
                              ? max(0, 1 - x / Self.rightFadeColumns)
                              : max(0, 1 + x / Self.leftColumns))
@@ -366,7 +370,7 @@ struct HourWheel: View {
                     .offset(x: CGFloat(x) * Self.columnWidth)
             }
         }
-        .frame(width: Self.columnWidth * 3.2, height: TimeWheel.rowHeight, alignment: .trailing)
+        .frame(width: Self.columnWidth * 3.2, height: TimeWheel.rowHeight + 2 * Self.captionHeight, alignment: .trailing)
         .transaction { $0.animation = nil }
     }
 }
