@@ -62,6 +62,10 @@ enum TimeScrubTuning {
     /// 1 follows the finger evenly; higher holds each value longer, then moves
     /// quickly through the change.
     static let wheelDetent: Double = 4
+    /// The wheels follow that shaped position through a quick spring (time
+    /// constant in seconds), so when a value changes the wheel settles onto
+    /// the new number over a few frames instead of jumping there in one.
+    static let wheelSnapTime: Double = 0.045
     /// How far toward the next value (in rows) the drag must go before the value
     /// changes: 0.5 is halfway; higher makes each value stickier, so drifting a
     /// little while turning to the other direction can't change it. Past it,
@@ -97,6 +101,10 @@ struct TimeScrubber {
     /// Whole hours moved from `baseHour`; changes only once `hourTravel` passes
     /// it by `valueStickiness`.
     private var hourSteps = 0
+    /// What the wheels show, eased toward where the drag puts them: hours from
+    /// `baseHour`, and the minute wheel's center in minutes.
+    private var shownHours: Double = 0
+    private var shownMinute: Double
     private var last: CGPoint
     private var lastTime: TimeInterval
     private var lastMoving: TimeInterval
@@ -123,6 +131,7 @@ struct TimeScrubber {
         last = point
         lastTime = time
         lastMoving = time
+        shownMinute = Double(minute)
         // A minute that isn't a multiple of 5 starts in single minutes.
         if minute % T.coarseMinutes != 0 {
             stepMinutes = 1
@@ -133,13 +142,13 @@ struct TimeScrubber {
     /// How far the hour wheel sits between rows, from -0.5 to 0.5 (positive is
     /// toward later), shaped by `wheelDetent`.
     var hourFraction: Double {
-        axis == .hours ? Self.detent(hourTravel - Double(hourSteps)) : 0
+        axis == .hours ? shownHours - Double(hourSteps) : 0
     }
 
     /// Where the minute wheel's center sits, in minutes, between whole values:
     /// the chosen minute plus how far the drag has gone toward the next one,
     /// shaped by `wheelDetent`. Can run below 0 or past 59 near the wrap.
-    var minutePosition: Double { minutePosition(shaped: true) }
+    var minutePosition: Double { shownMinute }
 
     /// Maps a drag of -stickiness...stickiness rows onto -0.5...0.5 of wheel
     /// turn, flat near 0 and steep near the change.
@@ -224,7 +233,7 @@ struct TimeScrubber {
             if stepMinutes != 1, time - lastMoving >= T.fineAfterPause {
                 // Stay on the 5 nearest the center (the chosen minute) and
                 // glide the wheel onto it, rather than picking a minute between.
-                settle = minutePosition - Double(minute)
+                settle = minutePosition(shaped: true) - Double(minute)
                 stepMinutes = 1
                 pending = 0
             }
@@ -233,6 +242,7 @@ struct TimeScrubber {
         let change = dt / T.fineTransition
         fineness = target > fineness ? min(target, fineness + change) : max(target, fineness - change)
         settle *= max(0, 1 - dt / (T.fineTransition / 3))
+        defer { ease(dt) }
 
         if axis == .hours {
             // Holding near an edge keeps going, whether or not the finger moves.
@@ -250,6 +260,20 @@ struct TimeScrubber {
 
     /// Single minutes stay on across switches, unless you leave the minutes on
     /// a multiple of 5 for the hours; then the minute wheel goes back to 5s.
+    /// Moves what the wheels show toward where the drag puts them.
+    private mutating func ease(_ dt: TimeInterval) {
+        let k = 1 - exp(-dt / T.wheelSnapTime)
+        let hoursTarget = axis == .hours
+            ? Double(hourSteps) + Self.detent(hourTravel - Double(hourSteps))
+            : Double(hourSteps)
+        shownHours += (hoursTarget - shownHours) * k
+        // Minutes loop, so ease the short way round.
+        let minuteTarget = minutePosition(shaped: true)
+        var gap = (minuteTarget - shownMinute).truncatingRemainder(dividingBy: 60)
+        if gap > 30 { gap -= 60 } else if gap < -30 { gap += 60 }
+        shownMinute = minuteTarget - gap * (1 - k)
+    }
+
     private mutating func lock(_ new: Axis) {
         axis = new
         if new == .hours, minute % T.coarseMinutes == 0 {
@@ -259,6 +283,7 @@ struct TimeScrubber {
         baseHour = hour
         hourTravel = 0
         hourSteps = 0
+        shownHours = 0
         startRun()
     }
 
