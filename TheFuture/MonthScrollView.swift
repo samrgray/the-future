@@ -552,6 +552,11 @@ struct MonthScrollView: View {
                 let base = pinchStartHeight ?? rowHeight
                 if pinchStartHeight == nil {
                     pinchStartHeight = rowHeight
+                    // Choosing a height by hand turns auto-fit off.
+                    if autoFit {
+                        autoFit = false
+                        UserDefaults.standard.set(false, forKey: "autoFitMonth")
+                    }
                     // One finger rested long enough to count as a hold just before the second
                     // landed: that was the start of this pinch, so close the editor it opened.
                     if let opened = holdOpenedAt, Date().timeIntervalSince(opened) < 0.6 {
