@@ -3,6 +3,8 @@ import SwiftUI
 /// Every event on one day, opened from a day cell or "+N more".
 struct DayEventsView: View {
     let date: Date
+    /// Called with an event's id when its details open from this list, and nil when they close.
+    var onOpenEvent: (String?) -> Void = { _ in }
 
     @EnvironmentObject private var store: EventStore
     @State private var adding = false
@@ -18,6 +20,8 @@ struct DayEventsView: View {
                 ForEach(events) { event in
                     NavigationLink {
                         EventDetailView(event: event)
+                            .onAppear { onOpenEvent(event.id) }
+                            .onDisappear { onOpenEvent(nil) }
                     } label: {
                         HStack(spacing: 12) {
                             RoundedRectangle(cornerRadius: 2, style: .continuous)

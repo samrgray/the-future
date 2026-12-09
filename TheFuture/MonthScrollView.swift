@@ -32,6 +32,8 @@ struct MonthScrollView: View {
     @State private var topWeek: Date?
     @State private var pane: PaneContent?
     @State private var paneDetent: PresentationDetent = .medium
+    /// An event opened from inside the day list, which the pane's own state doesn't show.
+    @State private var dayListEventID: String?
     @State private var menuOpen = false
     @State private var menuDragX: CGFloat = 0
     @State private var menuDragIsHorizontal: Bool?
@@ -166,6 +168,7 @@ struct MonthScrollView: View {
                                     height: rowHeight,
                                     monthGap: RowMetrics.monthGap(for: rowHeight),
                                     colors: { store.colors(for: $0) },
+                                    activeEventID: activeEventID,
                                     onSelect: { show(.event($0), week: week) },
                                     onShowDay: { show(.day($0), week: week) },
                                     onHoldDay: { holdDay($0) },
@@ -230,6 +233,7 @@ struct MonthScrollView: View {
                     .presentationDragIndicator(.visible)
                     .environmentObject(store)
             }
+            .onChange(of: pane) { _, _ in dayListEventID = nil }
             .onChange(of: menuOpen) { _, open in
                 if open { pane = nil }
             }
@@ -333,6 +337,12 @@ struct MonthScrollView: View {
         return viewportFrame.height - viewportBottomInset
     }
 
+    /// The event whose details are open in the pane, shown in its active state in the month.
+    private var activeEventID: String? {
+        if case .event(let event) = pane { return event.id }
+        return dayListEventID
+    }
+
     private var paneShown: Binding<Bool> {
         Binding(get: { pane != nil }, set: { if !$0 { pane = nil } })
     }
@@ -344,7 +354,7 @@ struct MonthScrollView: View {
             EventDetailView(event: event)
                 .id(event.id)
         case .day(let date):
-            DayEventsView(date: date)
+            DayEventsView(date: date, onOpenEvent: { dayListEventID = $0 })
                 .id(date)
         case nil:
             EmptyView()

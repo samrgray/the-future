@@ -103,6 +103,8 @@ struct WeekRow: View {
     let height: CGFloat
     let monthGap: CGFloat
     let colors: (CalendarEvent) -> (background: Color, foreground: Color)
+    /// The event whose details pane is open; drawn in an active state.
+    var activeEventID: String? = nil
     let onSelect: (CalendarEvent) -> Void
     let onShowDay: (Date) -> Void
     /// A half-second hold anywhere in a day's column, events included.
@@ -318,6 +320,7 @@ struct WeekRow: View {
         let palette = colors(event)
         let bg = palette.background
         let fg = palette.foreground
+        let active = event.id == activeEventID
 
         Group {
             if segment.isBar {
@@ -330,13 +333,27 @@ struct WeekRow: View {
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(event.selfDeclined ? Color.faded(bg, by: 0.6) : bg)
                     )
+                    // Active: a ring in the text color around the filled bar.
+                    .overlay {
+                        if active {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .strokeBorder(Color.primary, lineWidth: 1.5)
+                        }
+                    }
             } else {
                 // Timed events: no bar, just the title in the calendar's color.
+                // Active: filled in the calendar's color, like an all-day bar.
                 Text(event.title)
-                    .font(.system(size: fontSize))
-                    .foregroundStyle(event.selfDeclined ? Color.dimmedText : bg)
+                    .font(.system(size: fontSize, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? fg : event.selfDeclined ? Color.dimmedText : bg)
                     .padding(.horizontal, 2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .background {
+                        if active {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(event.selfDeclined ? Color.faded(bg, by: 0.6) : bg)
+                        }
+                    }
             }
         }
         .lineLimit(1)
