@@ -11,7 +11,7 @@ enum APIError: LocalizedError {
     }
 }
 
-/// Read-only client for the Google Calendar v3 REST API.
+/// Client for the Google Calendar v3 REST API.
 struct GoogleCalendarAPI: Sendable {
     let auth: GoogleAuth
 
@@ -99,8 +99,9 @@ struct GoogleCalendarAPI: Sendable {
     // MARK: - Writing
 
     /// `body` is a JSON event resource (see EventDraft.payload).
-    func insert(calendarID: String, body: Data, palette: [String: EventColor]) async throws -> CalendarEvent {
-        let e: APIEvent = try await send("POST", Self.eventsPath(calendarID), body: body)
+    /// `sendUpdates` ("all", "externalOnly" or "none") says whether Google emails the guests.
+    func insert(calendarID: String, body: Data, palette: [String: EventColor], sendUpdates: String? = nil) async throws -> CalendarEvent {
+        let e: APIEvent = try await send("POST", Self.eventsPath(calendarID), query: Self.updatesQuery(sendUpdates), body: body)
         return try Self.require(Self.makeEvent(e, calendarID: calendarID, palette: palette))
     }
 
@@ -111,22 +112,22 @@ struct GoogleCalendarAPI: Sendable {
     }
 
     /// PATCH: only the fields in `body` change.
-    func update(calendarID: String, eventID: String, body: Data, palette: [String: EventColor]) async throws -> CalendarEvent {
+    func update(calendarID: String, eventID: String, body: Data, palette: [String: EventColor], sendUpdates: String? = nil) async throws -> CalendarEvent {
         let path = Self.eventsPath(calendarID) + "/" + Self.encode(eventID)
-        let e: APIEvent = try await send("PATCH", path, body: body)
+        let e: APIEvent = try await send("PATCH", path, query: Self.updatesQuery(sendUpdates), body: body)
         return try Self.require(Self.makeEvent(e, calendarID: calendarID, palette: palette))
     }
 
-    func move(calendarID: String, eventID: String, to destination: String, palette: [String: EventColor]) async throws -> CalendarEvent {
+    func move(calendarID: String, eventID: String, to destination: String, palette: [String: EventColor], sendUpdates: String? = nil) async throws -> CalendarEvent {
         let path = Self.eventsPath(calendarID) + "/" + Self.encode(eventID) + "/move"
-        let e: APIEvent = try await send("POST", path, query: [URLQueryItem(name: "destination", value: destination)])
+        let e: APIEvent = try await send("POST", path, query: [URLQueryItem(name: "destination", value: destination)] + Self.updatesQuery(sendUpdates))
         return try Self.require(Self.makeEvent(e, calendarID: destination, palette: palette))
     }
 
-    func delete(calendarID: String, eventID: String) async throws {
+    func delete(calendarID: String, eventID: String, sendUpdates: String? = nil) async throws {
         let path = Self.eventsPath(calendarID) + "/" + Self.encode(eventID)
         do {
-            _ = try await data("DELETE", path, query: [], body: nil)
+            _ = try await data("DELETE", path, query: Self.updatesQuery(sendUpdates), body: nil)
         } catch APIError.http(410, _) {
             // Already deleted.
         }
@@ -217,6 +218,10 @@ struct GoogleCalendarAPI: Sendable {
             pageToken = page.nextPageToken
         } while pageToken != nil
         return result
+    }
+
+    private static func updatesQuery(_ sendUpdates: String?) -> [URLQueryItem] {
+        sendUpdates.map { [URLQueryItem(name: "sendUpdates", value: $0)] } ?? []
     }
 
     private static func require(_ event: CalendarEvent?) throws -> CalendarEvent {
@@ -339,7 +344,10 @@ struct GoogleCalendarAPI: Sendable {
             ruleID: e.extendedProperties?.privateProperties?[SmartRules.ruleKey],
             ruleSlot: e.extendedProperties?.privateProperties?[SmartRules.slotKey],
             startTimeZone: startValue.date == nil ? startValue.timeZone : nil,
-            endTimeZone: endValue.date == nil ? endValue.timeZone : nil
+            endTimeZone: endValue.date == nil ? endValue.timeZone : nil,
+            guestsCanInviteOthers: e.guestsCanInviteOthers ?? true,
+            guestsCanSeeOtherGuests: e.guestsCanSeeOtherGuests ?? true,
+            guestsCanModify: e.guestsCanModify ?? false
         )
     }
 }
@@ -404,6 +412,8 @@ private struct APIEvent: Decodable {
     let recurrence: [String]?
     let extendedProperties: APIExtendedProperties?
     let guestsCanModify: Bool?
+    let guestsCanInviteOthers: Bool?
+    let guestsCanSeeOtherGuests: Bool?
 }
 
 private struct APIExtendedProperties: Decodable {

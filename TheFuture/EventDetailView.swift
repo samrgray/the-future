@@ -8,6 +8,12 @@ struct EventDetailView: View {
     @State private var notes: AttributedString?
     @State private var editing = false
     @State private var deleted = false
+    /// The answer being sent, while it's on its way.
+    @State private var sendingResponse: String?
+    /// An answer to a repeating invitation, waiting for "this event" or "all events".
+    @State private var pendingSeriesResponse: String?
+    @State private var responseError: String?
+    @AppStorage("rsvpNotifiesOrganizer") private var notifyOrganizer = true
 
     init(event: CalendarEvent) {
         _event = State(initialValue: event)
@@ -29,6 +35,10 @@ struct EventDetailView: View {
                         Button("Edit") { editing = true }
                             .font(.body.weight(.medium))
                     }
+                }
+
+                if canRespond {
+                    responseBar
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
@@ -95,6 +105,29 @@ struct EventDetailView: View {
                 notes = nil
             }
         }
+        .confirmationDialog(
+            "This is a repeating event.",
+            isPresented: Binding(get: { pendingSeriesResponse != nil }, set: { if !$0 { pendingSeriesResponse = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingSeriesResponse
+        ) { response in
+            Button("This Event Only") {
+                Task { await respond(response, wholeSeries: false) }
+            }
+            Button("All Events") {
+                Task { await respond(response, wholeSeries: true) }
+            }
+        } message: { _ in
+            Text("Answer for this event only, or for every event in the series?")
+        }
+        .alert(
+            "Couldn’t send your answer",
+            isPresented: Binding(get: { responseError != nil }, set: { if !$0 { responseError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(responseError ?? "")
+        }
         .sheet(isPresented: $editing, onDismiss: {
             if deleted { dismiss() }
         }) {
@@ -109,11 +142,95 @@ struct EventDetailView: View {
         }
     }
 
+    /// An invitation from someone else, on a calendar the user can write to.
+    private var canRespond: Bool {
+        event.isInvitation && store.calendar(for: event)?.canEdit == true
+    }
+
+    /// Yes, No and Maybe, like Google's "Going?" row, with whether to email the organizer.
+    private var responseBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Going?")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.trailing, 4)
+                responseButton("Yes", value: "accepted")
+                responseButton("No", value: "declined")
+                responseButton("Maybe", value: "tentative")
+            }
+            Toggle(isOn: $notifyOrganizer) {
+                Text(organizerName.map { "Email \($0)" } ?? "Email the organizer")
+                    .font(.footnote)
+                    .foregroundStyle(Color.dimmedText)
+                    .lineLimit(1)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+        }
+    }
+
+    private var organizerName: String? {
+        event.attendees.first(where: \.isOrganizer)?.displayName ?? event.organizer
+    }
+
+    private func responseButton(_ label: String, value: String) -> some View {
+        let current = event.selfAttendee?.response == value
+        let color = EventFormat.responseColor(value)
+        return Button {
+            guard !current, sendingResponse == nil else { return }
+            if event.isRecurring {
+                pendingSeriesResponse = value
+            } else {
+                Task { await respond(value, wholeSeries: false) }
+            }
+        } label: {
+            ZStack {
+                Text(label).opacity(sendingResponse == value ? 0 : 1)
+                if sendingResponse == value {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .font(.callout.weight(current ? .semibold : .regular))
+            .foregroundStyle(current ? Color.white : Color.primary)
+            .frame(minWidth: 64)
+            .padding(.vertical, 7)
+            .background(
+                Capsule().fill(current ? color : Color.clear)
+            )
+            .overlay(
+                Capsule().strokeBorder(current ? Color.clear : Color.gridLine, lineWidth: 1)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(sendingResponse != nil)
+        .accessibilityAddTraits(current ? .isSelected : [])
+    }
+
+    private func respond(_ response: String, wholeSeries: Bool) async {
+        sendingResponse = response
+        defer { sendingResponse = nil }
+        do {
+            if let saved = try await store.respond(to: event, with: response, wholeSeries: wholeSeries, notify: notifyOrganizer) {
+                event = saved
+            }
+        } catch {
+            responseError = error.localizedDescription
+        }
+    }
+
     private var attendeeList: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(event.attendees.count == 1 ? "1 guest" : "\(event.attendees.count) guests")
-                .font(.subheadline.weight(.semibold))
-            ForEach(event.attendees, id: \.email) { person in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(event.attendees.count == 1 ? "1 guest" : "\(event.attendees.count) guests")
+                    .font(.subheadline.weight(.semibold))
+                if let summary = EventFormat.responseSummary(event.attendees) {
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(Color.dimmedText)
+                }
+            }
+            ForEach(EventFormat.sortedGuests(event.attendees), id: \.email) { person in
                 HStack(spacing: 10) {
                     Image(systemName: EventFormat.responseIcon(person.response))
                         .foregroundStyle(EventFormat.responseColor(person.response))
@@ -121,8 +238,8 @@ struct EventDetailView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(person.displayName + (person.isSelf ? " (you)" : ""))
                             .font(.callout)
-                        if person.isOrganizer {
-                            Text("Organizer")
+                        if let caption = EventFormat.guestCaption(person) {
+                            Text(caption)
                                 .font(.caption)
                                 .foregroundStyle(Color.dimmedText)
                         }
@@ -214,6 +331,38 @@ enum EventFormat {
         case "tentative": "questionmark.circle.fill"
         default: "circle"
         }
+    }
+
+    /// "3 yes, 1 no, 2 awaiting", leaving out answers nobody gave.
+    static func responseSummary(_ attendees: [Attendee]) -> String? {
+        guard attendees.count > 1 else { return nil }
+        let counts = Dictionary(grouping: attendees, by: \.response).mapValues(\.count)
+        let parts = [("accepted", "yes"), ("declined", "no"), ("tentative", "maybe"), ("needsAction", "awaiting")]
+            .compactMap { key, word in counts[key].map { "\($0) \(word)" } }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// Organizer first, then yes, maybe, awaiting and no, as Google lists them.
+    static func sortedGuests(_ attendees: [Attendee]) -> [Attendee] {
+        let order = ["accepted": 0, "tentative": 1, "needsAction": 2, "declined": 3]
+        return attendees.enumerated().sorted { a, b in
+            if a.element.isOrganizer != b.element.isOrganizer { return a.element.isOrganizer }
+            let ra = order[a.element.response] ?? 2, rb = order[b.element.response] ?? 2
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    static func guestCaption(_ person: Attendee) -> String? {
+        var parts: [String] = []
+        if person.isOrganizer { parts.append("Organizer") }
+        if person.name != nil { parts.append(person.email) }
+        switch person.response {
+        case "accepted": if !person.isOrganizer { parts.append("Going") }
+        case "declined": parts.append("Not going")
+        case "tentative": parts.append("Maybe")
+        default: parts.append("Awaiting response")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     static func responseColor(_ response: String) -> Color {

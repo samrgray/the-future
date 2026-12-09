@@ -101,13 +101,14 @@ final class EventStore: ObservableObject {
     /// straight away with what Google returns.
     /// Returns nil if a one-off event became a series and its occurrence on
     /// the same day can't be found after reloading.
-    func save(_ draft: EventDraft, original: CalendarEvent?, originalDraft: EventDraft?) async throws -> CalendarEvent? {
+    /// `sendUpdates` ("all" or "none") says whether Google emails the guests.
+    func save(_ draft: EventDraft, original: CalendarEvent?, originalDraft: EventDraft?, sendUpdates: String? = nil) async throws -> CalendarEvent? {
         var draft = draft
         if draft.recurrence != nil, draft.recurrence != originalDraft?.recurrence {
             draft.alignStartToRecurrence()
         }
         guard let original, let originalDraft else {
-            let created = try await api.insert(calendarID: draft.calendarID, body: draft.payload(comparedTo: nil), palette: palette)
+            let created = try await api.insert(calendarID: draft.calendarID, body: draft.payload(comparedTo: nil), palette: palette, sendUpdates: sendUpdates)
             if draft.recurrence != nil {
                 // Google returns the series, not its occurrences, so fetch those.
                 await reloadVisible()
@@ -121,11 +122,16 @@ final class EventStore: ObservableObject {
         var fieldsOnly = draft
         fieldsOnly.calendarID = originalDraft.calendarID
         if fieldsOnly != originalDraft {
+            var body = draft.body(comparedTo: originalDraft)
+            if draft.guestsChanged(from: originalDraft) {
+                body["attendees"] = try await attendeesBody(calendarID: original.calendarID, eventID: original.eventID, guests: draft.guests)
+            }
             saved = try await api.update(
                 calendarID: original.calendarID,
                 eventID: original.eventID,
-                body: draft.payload(comparedTo: originalDraft),
-                palette: palette
+                body: JSONSerialization.data(withJSONObject: body),
+                palette: palette,
+                sendUpdates: sendUpdates
             )
         }
         if draft.calendarID != original.calendarID {
@@ -133,7 +139,8 @@ final class EventStore: ObservableObject {
                 calendarID: original.calendarID,
                 eventID: original.eventID,
                 to: draft.calendarID,
-                palette: palette
+                palette: palette,
+                sendUpdates: sendUpdates
             )
         }
         if draft.recurrence != nil, originalDraft.recurrence == nil {
@@ -155,8 +162,8 @@ final class EventStore: ObservableObject {
         return try await api.event(calendarID: occurrence.calendarID, eventID: seriesID, palette: palette)
     }
 
-    func delete(_ event: CalendarEvent) async throws {
-        try await api.delete(calendarID: event.calendarID, eventID: event.eventID)
+    func delete(_ event: CalendarEvent, sendUpdates: String? = nil) async throws {
+        try await api.delete(calendarID: event.calendarID, eventID: event.eventID, sendUpdates: sendUpdates)
         replace(oldID: event.id, with: nil)
     }
 
@@ -167,9 +174,9 @@ final class EventStore: ObservableObject {
     /// is applied as a shift: the series keeps its own start date, moved by
     /// the same number of days, and takes the new time of day and length.
     /// Returns the edited occurrence as reloaded from Google, if it can be found.
-    func saveSeries(_ draft: EventDraft, occurrence: CalendarEvent, originalDraft: EventDraft) async throws -> CalendarEvent? {
+    func saveSeries(_ draft: EventDraft, occurrence: CalendarEvent, originalDraft: EventDraft, sendUpdates: String? = nil) async throws -> CalendarEvent? {
         guard let seriesID = occurrence.seriesID else {
-            return try await save(draft, original: occurrence, originalDraft: originalDraft)
+            return try await save(draft, original: occurrence, originalDraft: originalDraft, sendUpdates: sendUpdates)
         }
         let series = try await api.event(calendarID: occurrence.calendarID, eventID: seriesID, palette: palette)
         let seriesDraft = EventDraft(event: series)
@@ -178,6 +185,11 @@ final class EventStore: ObservableObject {
         if draft.title != originalDraft.title { updated.title = draft.title }
         if draft.location != originalDraft.location { updated.location = draft.location }
         if draft.notes != originalDraft.notes { updated.notes = draft.notes }
+        let guestsChanged = draft.guestsChanged(from: originalDraft)
+        if guestsChanged { updated.guests = seriesDraft.applyingGuestChanges(from: originalDraft, to: draft) }
+        if draft.guestsCanModify != originalDraft.guestsCanModify { updated.guestsCanModify = draft.guestsCanModify }
+        if draft.guestsCanInviteOthers != originalDraft.guestsCanInviteOthers { updated.guestsCanInviteOthers = draft.guestsCanInviteOthers }
+        if draft.guestsCanSeeOtherGuests != originalDraft.guestsCanSeeOtherGuests { updated.guestsCanSeeOtherGuests = draft.guestsCanSeeOtherGuests }
         let ruleChanged = draft.recurrence != originalDraft.recurrence && draft.recurrence != nil
         if ruleChanged { updated.recurrence = draft.recurrence }
 
@@ -208,16 +220,21 @@ final class EventStore: ObservableObject {
         if ruleChanged { updated.alignStartToRecurrence() }
 
         if updated != seriesDraft {
+            var body = updated.body(comparedTo: seriesDraft)
+            if guestsChanged {
+                body["attendees"] = try await attendeesBody(calendarID: series.calendarID, eventID: seriesID, guests: updated.guests)
+            }
             _ = try await api.update(
                 calendarID: series.calendarID,
                 eventID: seriesID,
-                body: updated.payload(comparedTo: seriesDraft),
-                palette: palette
+                body: JSONSerialization.data(withJSONObject: body),
+                palette: palette,
+                sendUpdates: sendUpdates
             )
         }
         var calendarID = occurrence.calendarID
         if draft.calendarID != occurrence.calendarID {
-            _ = try await api.move(calendarID: occurrence.calendarID, eventID: seriesID, to: draft.calendarID, palette: palette)
+            _ = try await api.move(calendarID: occurrence.calendarID, eventID: seriesID, to: draft.calendarID, palette: palette, sendUpdates: sendUpdates)
             calendarID = draft.calendarID
         }
 
@@ -229,9 +246,9 @@ final class EventStore: ObservableObject {
         }
     }
 
-    func deleteSeries(of occurrence: CalendarEvent) async throws {
-        guard let seriesID = occurrence.seriesID else { return try await delete(occurrence) }
-        try await api.delete(calendarID: occurrence.calendarID, eventID: seriesID)
+    func deleteSeries(of occurrence: CalendarEvent, sendUpdates: String? = nil) async throws {
+        guard let seriesID = occurrence.seriesID else { return try await delete(occurrence, sendUpdates: sendUpdates) }
+        try await api.delete(calendarID: occurrence.calendarID, eventID: seriesID, sendUpdates: sendUpdates)
         removeSeries(seriesID)
         await reloadVisible()
     }
@@ -265,17 +282,17 @@ final class EventStore: ObservableObject {
 
     /// Ends the series just before `occurrence`, and removes any of its
     /// occurrences that were moved past that point.
-    private func endSeries(_ seriesID: String, calendarID: String, before occurrence: CalendarEvent, source: SeriesSource) async throws {
+    private func endSeries(_ seriesID: String, calendarID: String, before occurrence: CalendarEvent, source: SeriesSource, sendUpdates: String? = nil) async throws {
         let lastMoment = source.isAllDay
             ? (cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: occurrence.start)) ?? occurrence.start)
             : occurrence.start.addingTimeInterval(-1)
         let until = Recurrence.untilStamp(lastMoment, isAllDay: source.isAllDay, calendar: cal)
         let lines = [Recurrence.replacingEnd(of: source.rule, until: until)] + source.extras
         let body = (try? JSONSerialization.data(withJSONObject: ["recurrence": lines])) ?? Data("{}".utf8)
-        _ = try await api.update(calendarID: calendarID, eventID: seriesID, body: body, palette: palette)
+        _ = try await api.update(calendarID: calendarID, eventID: seriesID, body: body, palette: palette, sendUpdates: sendUpdates)
         if let leftovers = try? await api.instanceIDs(calendarID: calendarID, seriesID: seriesID, from: occurrence.start) {
             for id in leftovers {
-                try? await api.delete(calendarID: calendarID, eventID: id)
+                try? await api.delete(calendarID: calendarID, eventID: id, sendUpdates: sendUpdates)
             }
         }
     }
@@ -283,14 +300,14 @@ final class EventStore: ObservableObject {
     /// Applies the edits to `occurrence` and every one after it: the series
     /// ends just before it, and a copy (guests, reminders and all) starts there
     /// with the changes. From the first occurrence, this is the whole series.
-    func saveFollowing(_ draft: EventDraft, occurrence: CalendarEvent, originalDraft: EventDraft) async throws -> CalendarEvent? {
+    func saveFollowing(_ draft: EventDraft, occurrence: CalendarEvent, originalDraft: EventDraft, sendUpdates: String? = nil) async throws -> CalendarEvent? {
         guard let seriesID = occurrence.seriesID else {
-            return try await save(draft, original: occurrence, originalDraft: originalDraft)
+            return try await save(draft, original: occurrence, originalDraft: originalDraft, sendUpdates: sendUpdates)
         }
         let calendarID = occurrence.calendarID
         var source = try await loadSource(of: seriesID, calendarID: calendarID, before: occurrence)
         if source.before == 0 {
-            return try await saveSeries(draft, occurrence: occurrence, originalDraft: originalDraft)
+            return try await saveSeries(draft, occurrence: occurrence, originalDraft: originalDraft, sendUpdates: sendUpdates)
         }
 
         var newDraft = draft
@@ -312,6 +329,7 @@ final class EventStore: ObservableObject {
         }
 
         let originalDescription = source.raw["description"]
+        let originalAttendees = source.raw["attendees"] as? [[String: Any]] ?? []
         for key in ["id", "iCalUID", "etag", "htmlLink", "created", "updated", "sequence", "recurringEventId",
                     "originalStartTime", "creator", "organizer", "hangoutLink", "conferenceData", "kind", "status"] {
             source.raw[key] = nil
@@ -327,10 +345,13 @@ final class EventStore: ObservableObject {
             source.raw["description"] = newDraft.notes
         }
         if let ruleLine { source.raw["recurrence"] = [ruleLine] + source.extras }
+        // Keep the series' rooms, responses and the owner's own entry.
+        let attendees = Self.merge(originalAttendees, guests: newDraft.guests)
+        source.raw["attendees"] = attendees.isEmpty ? nil : attendees
 
         let body = try JSONSerialization.data(withJSONObject: source.raw)
-        let created = try await api.insert(calendarID: newDraft.calendarID, body: body, palette: palette)
-        try await endSeries(seriesID, calendarID: calendarID, before: occurrence, source: source)
+        let created = try await api.insert(calendarID: newDraft.calendarID, body: body, palette: palette, sendUpdates: sendUpdates)
+        try await endSeries(seriesID, calendarID: calendarID, before: occurrence, source: source, sendUpdates: sendUpdates)
 
         removeSeries(seriesID)
         await reloadVisible()
@@ -340,13 +361,82 @@ final class EventStore: ObservableObject {
     }
 
     /// Deletes `occurrence` and every one after it.
-    func deleteFollowing(_ occurrence: CalendarEvent) async throws {
-        guard let seriesID = occurrence.seriesID else { return try await delete(occurrence) }
+    func deleteFollowing(_ occurrence: CalendarEvent, sendUpdates: String? = nil) async throws {
+        guard let seriesID = occurrence.seriesID else { return try await delete(occurrence, sendUpdates: sendUpdates) }
         let source = try await loadSource(of: seriesID, calendarID: occurrence.calendarID, before: occurrence)
-        if source.before == 0 { return try await deleteSeries(of: occurrence) }
-        try await endSeries(seriesID, calendarID: occurrence.calendarID, before: occurrence, source: source)
+        if source.before == 0 { return try await deleteSeries(of: occurrence, sendUpdates: sendUpdates) }
+        try await endSeries(seriesID, calendarID: occurrence.calendarID, before: occurrence, source: source, sendUpdates: sendUpdates)
         removeSeries(seriesID)
         await reloadVisible()
+    }
+
+    // MARK: - Invitations
+
+    /// Answers an invitation: "accepted", "declined" or "tentative". With
+    /// `wholeSeries`, the answer goes on the series rather than this occurrence.
+    /// `notify` emails the organizer. Returns the event as Google now has it.
+    func respond(to event: CalendarEvent, with response: String, wholeSeries: Bool, notify: Bool) async throws -> CalendarEvent? {
+        let seriesID = wholeSeries ? event.seriesID : nil
+        let targetID = seriesID ?? event.eventID
+        let data = try await api.rawEvent(calendarID: event.calendarID, eventID: targetID)
+        guard let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              var attendees = raw["attendees"] as? [[String: Any]],
+              let mine = attendees.firstIndex(where: { $0["self"] as? Bool == true })
+        else { throw APIError.http(0, "You’re not on this event’s guest list.") }
+        attendees[mine]["responseStatus"] = response
+        let body = try JSONSerialization.data(withJSONObject: ["attendees": attendees])
+        let saved = try await api.update(
+            calendarID: event.calendarID, eventID: targetID, body: body,
+            palette: palette, sendUpdates: notify ? "all" : "none"
+        )
+        guard let seriesID else {
+            replace(oldID: event.id, with: saved)
+            return saved
+        }
+        removeSeries(seriesID)
+        await reloadVisible()
+        return visibleEvents(weekStart: cal.weekStart(for: event.start)).first {
+            $0.seriesID == seriesID && $0.calendarID == event.calendarID && cal.isDate($0.start, inSameDayAs: event.start)
+        }
+    }
+
+    /// The event's full guest list as Google has it, with `guests` as the
+    /// people on it: rooms, responses and the owner's own entry are kept.
+    private func attendeesBody(calendarID: String, eventID: String, guests: [String]) async throws -> [[String: Any]] {
+        let data = try await api.rawEvent(calendarID: calendarID, eventID: eventID)
+        let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return Self.merge(raw?["attendees"] as? [[String: Any]] ?? [], guests: guests)
+    }
+
+    private static func merge(_ existing: [[String: Any]], guests: [String]) -> [[String: Any]] {
+        let wanted = Set(guests.map { $0.lowercased() })
+        var result = existing.filter { entry in
+            if entry["resource"] as? Bool == true || entry["self"] as? Bool == true { return true }
+            return (entry["email"] as? String).map { wanted.contains($0.lowercased()) } ?? false
+        }
+        let present = Set(result.compactMap { ($0["email"] as? String)?.lowercased() })
+        for email in guests where !present.contains(email.lowercased()) {
+            result.append(["email": email])
+        }
+        // Only the owner left: no guests.
+        if result.allSatisfy({ $0["self"] as? Bool == true }) { return [] }
+        return result
+    }
+
+    /// People seen on loaded events' guest lists, most frequent first, for suggesting guests.
+    var knownPeople: [Attendee] {
+        var counts: [String: Int] = [:]
+        var people: [String: Attendee] = [:]
+        for events in chunks.values {
+            for event in events {
+                for person in event.attendees where !person.isSelf {
+                    let key = person.email.lowercased()
+                    counts[key, default: 0] += 1
+                    if people[key]?.name == nil { people[key] = person }
+                }
+            }
+        }
+        return people.values.sorted { (counts[$0.email.lowercased()] ?? 0) > (counts[$1.email.lowercased()] ?? 0) }
     }
 
     private func removeSeries(_ seriesID: String) {

@@ -29,6 +29,8 @@ struct EventEditorView: View {
     /// Linked: changing the start moves the end too, keeping the duration.
     /// Unlinked: start and end change independently.
     @State private var durationLinked = true
+    /// Email guests about this save (invitations, changes, cancellations).
+    @State private var notifyGuests = true
 
     /// New event on `day`.
     init(newOn day: Date, calendarID: String, onSaved: @escaping (CalendarEvent?) -> Void = { _ in }) {
@@ -169,6 +171,10 @@ struct EventEditorView: View {
                              ? "This is a repeating event. Moving it to another calendar moves the whole series."
                              : "This is a repeating event. When you save, you’ll choose whether changes apply to this event only or to all events in the series.")
                     }
+                }
+
+                if draft.recurrence?.isAppGenerated != true {
+                    GuestsSection(draft: $draft, notifyGuests: $notifyGuests, hadGuests: !(originalDraft?.guests.isEmpty ?? true))
                 }
 
                 Section {
@@ -341,6 +347,13 @@ struct EventEditorView: View {
         return cal.startOfDay(for: date)
     }
 
+    /// Whether Google should email guests about a save or delete.
+    private var sendUpdates: String? {
+        let hasGuests = !draft.guests.isEmpty || !(originalDraft?.guests.isEmpty ?? true)
+        guard hasGuests else { return nil }
+        return notifyGuests ? "all" : "none"
+    }
+
     /// Which occurrences of a repeating event a save or delete applies to.
     private enum Scope { case thisEvent, future, all }
 
@@ -352,9 +365,9 @@ struct EventEditorView: View {
                 await store.refresh(force: true)
                 onSaved(nil)
             } else if scope == .all, let event, let originalDraft {
-                onSaved(try await store.saveSeries(draft, occurrence: event, originalDraft: originalDraft))
+                onSaved(try await store.saveSeries(draft, occurrence: event, originalDraft: originalDraft, sendUpdates: sendUpdates))
             } else if scope == .future, let event, let originalDraft {
-                onSaved(try await store.saveFollowing(draft, occurrence: event, originalDraft: originalDraft))
+                onSaved(try await store.saveFollowing(draft, occurrence: event, originalDraft: originalDraft, sendUpdates: sendUpdates))
             } else {
                 var single = draft
                 // A single occurrence can't move calendars on its own.
@@ -362,7 +375,7 @@ struct EventEditorView: View {
                     single.calendarID = event.calendarID
                     single.recurrence = originalDraft?.recurrence
                 }
-                onSaved(try await store.save(single, original: event, originalDraft: originalDraft))
+                onSaved(try await store.save(single, original: event, originalDraft: originalDraft, sendUpdates: sendUpdates))
             }
             dismiss()
         } catch {
@@ -447,9 +460,9 @@ struct EventEditorView: View {
                 await store.refresh(force: true)
             } else {
                 switch scope {
-                case .all: try await store.deleteSeries(of: event)
-                case .future: try await store.deleteFollowing(event)
-                case .thisEvent: try await store.delete(event)
+                case .all: try await store.deleteSeries(of: event, sendUpdates: sendUpdates)
+                case .future: try await store.deleteFollowing(event, sendUpdates: sendUpdates)
+                case .thisEvent: try await store.delete(event, sendUpdates: sendUpdates)
                 }
             }
             onDeleted()

@@ -55,6 +55,24 @@ struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
     /// "Europe/London". Nil when the event uses its calendar's zone.
     var startTimeZone: String? = nil
     var endTimeZone: String? = nil
+    /// Guest permissions, as Google has them. Nil in caches from before guests could be edited.
+    var guestsCanInviteOthers: Bool? = nil
+    var guestsCanSeeOtherGuests: Bool? = nil
+    var guestsCanModify: Bool? = nil
+
+    /// The calendar owner's own entry on the guest list, if they were invited.
+    var selfAttendee: Attendee? { attendees.first(where: \.isSelf) }
+
+    /// An invitation, from someone else, that the calendar owner can answer.
+    var isInvitation: Bool {
+        guard let me = selfAttendee else { return false }
+        return !me.isOrganizer
+    }
+
+    /// An invitation not yet answered with yes, no or maybe.
+    var needsResponse: Bool {
+        isInvitation && selfAttendee?.response == "needsAction"
+    }
 
     var isGenerated: Bool { ruleID != nil }
 

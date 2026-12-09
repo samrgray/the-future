@@ -25,6 +25,12 @@ struct EventDraft: Equatable {
     var startZone: TimeZone { TimeZone(identifier: startTimeZoneID) ?? .current }
     var endZone: TimeZone { TimeZone(identifier: endTimeZoneID) ?? .current }
     var hasSeparateTimeZones: Bool { startTimeZoneID != endTimeZoneID }
+    /// Guests' email addresses, without the calendar owner or rooms.
+    /// The full guest list is merged in when saving (see EventStore.attendeesBody).
+    var guests: [String] = []
+    var guestsCanModify = false
+    var guestsCanInviteOthers = true
+    var guestsCanSeeOtherGuests = true
 
     private static var cal: Calendar { Calendar.current }
 
@@ -78,6 +84,10 @@ struct EventDraft: Equatable {
         } else {
             endTimeZoneID = startTimeZoneID
         }
+        guests = event.attendees.filter { !$0.isSelf }.map(\.email)
+        guestsCanModify = event.guestsCanModify ?? false
+        guestsCanInviteOthers = event.guestsCanInviteOthers ?? true
+        guestsCanSeeOtherGuests = event.guestsCanSeeOtherGuests ?? true
         if let lines = event.recurrence {
             recurrence = Recurrence(lines: lines, start: event.start, calendar: cal)
             recurrenceExtras = lines.filter { !$0.uppercased().hasPrefix("RRULE:") }
@@ -173,11 +183,33 @@ struct EventDraft: Equatable {
             body["end"] = time(exclusiveEnd, zone: endZone, clearingOthers: patching)
         }
 
+        if guestsChanged(from: original), patching || !guests.isEmpty {
+            body["attendees"] = guests.map { ["email": $0] }
+        }
+        if !patching || guestsCanModify != original?.guestsCanModify { body["guestsCanModify"] = guestsCanModify }
+        if !patching || guestsCanInviteOthers != original?.guestsCanInviteOthers { body["guestsCanInviteOthers"] = guestsCanInviteOthers }
+        if !patching || guestsCanSeeOtherGuests != original?.guestsCanSeeOtherGuests { body["guestsCanSeeOtherGuests"] = guestsCanSeeOtherGuests }
+
         if sendRule, let recurrence {
             body["recurrence"] = [recurrence.rule(start: start, isAllDay: isAllDay, calendar: Self.cal)] + recurrenceExtras
         }
 
         return body
+    }
+
+    /// Whether the guest list differs, ignoring order and letter case.
+    func guestsChanged(from original: EventDraft?) -> Bool {
+        Set(guests.map { $0.lowercased() }) != Set((original?.guests ?? []).map { $0.lowercased() })
+    }
+
+    /// The guest list with the same additions and removals as `edited` made to `original`.
+    func applyingGuestChanges(from original: EventDraft, to edited: EventDraft) -> [String] {
+        let removed = Set(original.guests.map { $0.lowercased() }).subtracting(edited.guests.map { $0.lowercased() })
+        var result = guests.filter { !removed.contains($0.lowercased()) }
+        for email in edited.guests where !result.contains(where: { $0.caseInsensitiveCompare(email) == .orderedSame }) {
+            result.append(email)
+        }
+        return result
     }
 
     /// The day a new rule's first occurrence falls on, if not the start's own.
