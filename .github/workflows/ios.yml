@@ -2,6 +2,11 @@ name: iOS
 
 # Builds on GitHub’s Macs. Every push to main is compiled; once the App Store Connect
 # secrets are set, it’s also signed and uploaded to TestFlight. Adapted from Ligatures.
+#
+# Fast path: when the IPHONE_UDID secret is set, the same archive is also exported as an
+# ad hoc build for that iPhone and published to GitHub Pages as an install-from-link page
+# (https://samrgray.github.io/the-future/), a few minutes before TestFlight has processed
+# its copy. Pages must be set to deploy from “GitHub Actions” in the repo settings.
 on:
   push:
     branches: [main]
@@ -9,10 +14,14 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
+# Queue rather than cancel: a push while a build runs waits for it to finish. GitHub keeps
+# only the newest waiting run, so the build after a burst of pushes is always the latest.
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   testflight:
@@ -24,6 +33,7 @@ jobs:
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
       DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+      IPHONE_UDID: ${{ secrets.IPHONE_UDID }}
     steps:
       - name: Check the App Store Connect secrets
         id: ready
@@ -63,6 +73,112 @@ jobs:
                  grep -E "error:" archive.log | grep -vE "^/.*: error: " | sort -u | head -10 | while IFS= read -r l; do echo "::error::$l"; done
                  exit 1; }
           echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+      - name: Register the iPhone for ad hoc builds
+        id: device
+        if: steps.ready.outputs.ok && env.IPHONE_UDID != ''
+        continue-on-error: true
+        run: |
+          pip3 install -q --break-system-packages pyjwt cryptography requests 2>/dev/null || pip3 install -q pyjwt cryptography requests
+          python3 - <<'PY'
+          import os, time, jwt, requests
+          now = int(time.time())
+          token = jwt.encode({"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"},
+                             os.environ["ASC_KEY_P8"], algorithm="ES256", headers={"kid": os.environ["ASC_KEY_ID"]})
+          h = {"Authorization": f"Bearer {token}"}
+          api = "https://api.appstoreconnect.apple.com/v1/devices"
+          udid = os.environ["IPHONE_UDID"].strip()
+          found = requests.get(api, params={"filter[udid]": udid}, headers=h).json().get("data", [])
+          if found:
+              print("iPhone already registered:", found[0]["attributes"].get("status"))
+          else:
+              r = requests.post(api, headers=h, json={"data": {"type": "devices", "attributes": {
+                  "name": "Sam’s iPhone", "udid": udid, "platform": "IOS"}}})
+              print("Registered iPhone:", r.status_code)
+              if r.status_code >= 300:
+                  print(r.text); raise SystemExit(1)
+          PY
+      - name: Export the ad hoc build
+        id: adhoc
+        if: steps.device.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s' "$ASC_KEY_P8" > "$KEY"
+          APP="$RUNNER_TEMP/TheFuture.xcarchive/Products/Applications/TheFuture.app"
+          codesign --force --sign - "$APP"
+          cat > "$RUNNER_TEMP/adhoc.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>release-testing</string>
+            <key>teamID</key><string>$DEVELOPMENT_TEAM</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>thinning</key><string>&lt;none&gt;</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/TheFuture.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/adhoc.plist" -exportPath "$RUNNER_TEMP/adhoc" \
+            -allowProvisioningUpdates -authenticationKeyPath "$KEY" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" > adhoc.log 2>&1 \
+            || { grep -E "error:|Error|failed" adhoc.log | sort -u | head -20 | while IFS= read -r l; do echo "::warning::Ad hoc: $l"; done; exit 1; }
+          # The install page. File names carry the build number so Pages’ 10-minute cache
+          # can never hand out an old manifest or .ipa.
+          SITE="$RUNNER_TEMP/site"
+          URL="https://samrgray.github.io/the-future"
+          mkdir -p "$SITE"
+          cp "$RUNNER_TEMP/adhoc/TheFuture.ipa" "$SITE/TheFuture-$BUILD.ipa"
+          cat > "$SITE/manifest-$BUILD.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict><key>items</key><array><dict>
+            <key>assets</key><array><dict>
+              <key>kind</key><string>software-package</string>
+              <key>url</key><string>$URL/TheFuture-$BUILD.ipa</string>
+            </dict></array>
+            <key>metadata</key><dict>
+              <key>bundle-identifier</key><string>com.samrgray.thefuture</string>
+              <key>bundle-version</key><string>$BUILD</string>
+              <key>kind</key><string>software</string>
+              <key>title</key><string>The Future ($BUILD)</string>
+            </dict>
+          </dict></array></dict></plist>
+          PLIST
+          MSG=$(git log -1 --format=%s | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+          WHEN=$(TZ=America/New_York date "+%a %b %-d, %-I:%M %p %Z")
+          cat > "$SITE/index.html" <<HTML
+          <!DOCTYPE html>
+          <html lang="en"><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <meta http-equiv="Cache-Control" content="no-cache">
+          <meta name="apple-mobile-web-app-title" content="Install Future">
+          <title>The Future · build $BUILD</title>
+          <style>
+            body { font: 17px -apple-system, system-ui, sans-serif; margin: 0; padding: 48px 24px;
+                   background: #f5f5f7; color: #1d1d1f; text-align: center; }
+            h1 { font-size: 28px; margin: 0 0 4px; }
+            .meta { color: #6e6e73; margin: 0 0 32px; }
+            a.install { display: inline-block; background: #0071e3; color: #fff; text-decoration: none;
+                        font-weight: 600; padding: 14px 36px; border-radius: 14px; }
+            .msg { margin: 32px auto 0; max-width: 32em; color: #424245; }
+            @media (prefers-color-scheme: dark) { body { background: #000; color: #f5f5f7; } .msg { color: #c7c7cc; } }
+          </style></head><body>
+          <h1>The Future</h1>
+          <p class="meta">Build $BUILD · $WHEN</p>
+          <a class="install" href="itms-services://?action=download-manifest&amp;url=$URL/manifest-$BUILD.plist">Install</a>
+          <p class="msg">$MSG</p>
+          </body></html>
+          HTML
+      - name: Package the install page
+        if: steps.adhoc.outcome == 'success'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+      - name: Publish the install page
+        if: steps.adhoc.outcome == 'success'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
       - name: Upload to TestFlight
         if: steps.ready.outputs.ok
         run: |
@@ -101,7 +217,7 @@ jobs:
         run: |
           out="$RUNNER_TEMP/logs"
           mkdir -p "$out"
-          cp archive.log export.log "$out/" 2>/dev/null || true
+          cp archive.log adhoc.log export.log "$out/" 2>/dev/null || true
           echo "${{ github.sha }}" > "$out/commit.txt"
           cd "$out"
           git init -q -b ci-logs
