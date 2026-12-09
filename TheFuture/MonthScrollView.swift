@@ -197,6 +197,12 @@ struct MonthScrollView: View {
                         ProgressView()
                     }
                     Button {
+                        fitMonth()
+                    } label: {
+                        Image(systemName: "rectangle.expand.vertical")
+                    }
+                    .accessibilityLabel("Fit month to screen")
+                    Button {
                         startNewEvent()
                     } label: {
                         Image(systemName: "plus")
@@ -279,6 +285,54 @@ struct MonthScrollView: View {
             .min { $0.value.minY < $1.value.minY }
         let newTop = rows?.key ?? week
         withAnimation(.snappy) { topWeek = newTop }
+    }
+
+    /// Resize the rows so the month that fills most of the view, label gap included,
+    /// exactly fills the grid, with its first week at the top. Closes the pane first,
+    /// since the pane would cover half of the month.
+    private func fitMonth() {
+        guard let month = mostlyVisibleMonth(), viewportFrame.height > 0 else { return }
+        let first = cal.weekStart(for: month.start)
+        let lastDay = cal.date(byAdding: .day, value: -1, to: month.end) ?? month.start
+        let weekCount = CGFloat(cal.dayCount(from: first, to: lastDay) / 7 + 1)
+        let available = viewportFrame.height
+
+        // The month takes its label gap plus one row per week. The gap grows with the row
+        // height, so settle the two together.
+        var height = available / weekCount
+        for _ in 0..<6 {
+            height = (available - RowMetrics.monthGap(for: height)) / weekCount
+        }
+        height = min(max(height, RowMetrics.minRowHeight), RowMetrics.maxRowHeight)
+
+        pane = nil
+        withAnimation(.snappy) {
+            rowHeight = height
+            topWeek = first
+        }
+        UserDefaults.standard.set(Double(height), forKey: Self.heightKey)
+        // In case the resize nudged the scroll position, land on the month's first week.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            if topWeek != first { topWeek = first }
+        }
+    }
+
+    /// The month whose days take up the most of the visible grid.
+    private func mostlyVisibleMonth() -> DateInterval? {
+        let viewHeight = viewportFrame.height
+        var shares: [Date: CGFloat] = [:]
+        for (week, frame) in rowFrames.byWeek {
+            let shown = min(frame.maxY, viewHeight) - max(frame.minY, 0)
+            guard shown > 0 else { continue }
+            for i in 0..<7 {
+                guard let day = cal.date(byAdding: .day, value: i, to: week),
+                      let month = cal.dateInterval(of: .month, for: day) else { continue }
+                shares[month.start, default: 0] += shown
+            }
+        }
+        guard let start = shares.max(by: { $0.value < $1.value })?.key else { return nil }
+        return cal.dateInterval(of: .month, for: start)
     }
 
     /// Holding a day opens the editor for a new event on it.
