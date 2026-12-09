@@ -110,6 +110,7 @@ struct WeekRow: View {
     var onHoldEnded: () -> Void = {}
 
     @AppStorage(RowMetrics.eventFontKey) private var eventFont = RowMetrics.defaultEventFont
+    @Environment(\.displayScale) private var displayScale
     private let cal = Calendar.current
 
     private var fontSize: CGFloat { CGFloat(eventFont) }
@@ -201,14 +202,14 @@ struct WeekRow: View {
                         .allowsHitTesting(false)
                 }
 
-                // Today: a thick red outline around the whole cell, drawn under the events.
+                // Today: a 1px white outline around the cell below the red strip, under the events.
                 if let t = todayCol {
                     let x0 = (CGFloat(t) * colWidth).rounded()
                     let x1 = (CGFloat(t + 1) * colWidth).rounded()
                     Rectangle()
-                        .strokeBorder(Color.today, lineWidth: 2)
-                        .frame(width: x1 - x0, height: height)
-                        .offset(x: x0, y: dropY(t))
+                        .strokeBorder(Color.white, lineWidth: 1 / displayScale)
+                        .frame(width: x1 - x0, height: height - RowMetrics.header)
+                        .offset(x: x0, y: dropY(t) + RowMetrics.header)
                         .allowsHitTesting(false)
                 }
 
