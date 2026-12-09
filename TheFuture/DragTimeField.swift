@@ -9,6 +9,9 @@ struct TimeScrubReadout: Equatable {
     var stepMinutes: Int
     /// The part being dragged, once the finger has picked a direction.
     var axis: TimeScrubber.Axis? = nil
+    /// How far each wheel sits between rows, so they follow the finger.
+    var hourFraction: Double = 0
+    var minuteFraction: Double = 0
     var isHint = false
 }
 
@@ -67,12 +70,15 @@ struct DragTimeField: View {
             minute: cal.component(.minute, from: day),
             at: point,
             width: width
-        ) { hour, minute, step, axis in
-            guard let new = cal.date(bySettingHour: hour, minute: minute, second: 0, of: day) else { return }
+        ) { scrubber in
+            guard let new = cal.date(bySettingHour: scrubber.hour, minute: scrubber.minute, second: 0, of: day) else { return }
             if new != time { onChange(new) }
-            readout = TimeScrubReadout(label: label, time: new, stepMinutes: step, axis: axis)
+            readout = TimeScrubReadout(
+                label: label, time: new, stepMinutes: scrubber.stepMinutes, axis: scrubber.axis,
+                hourFraction: scrubber.hourFraction, minuteFraction: scrubber.minuteFraction
+            )
         }
-        readout = TimeScrubReadout(label: label, time: time, stepMinutes: 1)
+        readout = TimeScrubReadout(label: label, time: time, stepMinutes: TimeScrubTuning.coarseMinutes)
     }
 
     private func end() {
@@ -82,7 +88,7 @@ struct DragTimeField: View {
     }
 
     private func showHint() {
-        let hint = TimeScrubReadout(label: label, time: time, stepMinutes: 1, isHint: true)
+        let hint = TimeScrubReadout(label: label, time: time, stepMinutes: TimeScrubTuning.coarseMinutes, isHint: true)
         readout = hint
         Task {
             try? await Task.sleep(for: .seconds(1.8))
@@ -99,18 +105,16 @@ final class ScrubDriver {
     private var scrubber: TimeScrubber?
     private var lastPoint = CGPoint.zero
     private var timer: Timer?
-    private var emit: ((Int, Int, Int, TimeScrubber.Axis?) -> Void)?
+    private var emit: ((TimeScrubber) -> Void)?
     private let selection = UISelectionFeedbackGenerator()
-    private var lastStep = 1
 
     func begin(hour: Int, minute: Int, at point: CGPoint, width: CGFloat,
-               emit: @escaping (_ hour: Int, _ minute: Int, _ step: Int, _ axis: TimeScrubber.Axis?) -> Void) {
+               emit: @escaping (TimeScrubber) -> Void) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         selection.prepare()
         scrubber = TimeScrubber(hour: hour, minute: minute,
                                 at: point, width: width, time: CACurrentMediaTime())
         lastPoint = point
-        lastStep = 1
         self.emit = emit
         timer?.invalidate()
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
@@ -137,16 +141,18 @@ final class ScrubDriver {
 
     private func feed(_ point: CGPoint) {
         guard var scrubber else { return }
-        let changed = scrubber.update(to: point, at: CACurrentMediaTime())
+        let before = (scrubber.hour, scrubber.minute, scrubber.axis, scrubber.stepMinutes)
+        scrubber.update(to: point, at: CACurrentMediaTime())
         self.scrubber = scrubber
-        if changed {
+        if scrubber.stepMinutes == 1 && before.3 != 1 {
+            // Settling into single minutes gets its own, firmer tap.
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } else if before.0 != scrubber.hour || before.1 != scrubber.minute || before.2 != scrubber.axis {
             selection.selectionChanged()
             selection.prepare()
         }
-        if changed || scrubber.stepMinutes != lastStep {
-            lastStep = scrubber.stepMinutes
-            emit?(scrubber.hour, scrubber.minute, scrubber.stepMinutes, scrubber.axis)
-        }
+        // Every frame, so the wheels follow the finger between values.
+        emit?(scrubber)
     }
 }
 
@@ -189,15 +195,10 @@ struct TimeDragRecognizer: UIGestureRecognizerRepresentable {
 }
 
 /// The live time shown at the top of the editor while dragging, as hour and
-/// minute wheels like a standard picker. The wheels only show the drag; they
-/// aren't touched themselves.
+/// minute wheels like a standard picker. The wheels only show the drag, and
+/// follow the finger between values; they aren't touched themselves.
 struct TimeScrubReadoutView: View {
     let readout: TimeScrubReadout
-
-    /// Rows the wheels have rolled, without wrapping, so each roll animates the right way.
-    @State private var hourRoll = 0
-    @State private var minuteRoll = 0
-    @State private var shown: Date?
 
     private var cal: Calendar { Calendar.current }
     private var hour: Int { cal.component(.hour, from: readout.time) }
@@ -208,7 +209,7 @@ struct TimeScrubReadoutView: View {
             if readout.isHint {
                 Text("Hold the time, then drag")
                     .font(.headline)
-                Text("Sideways for the hour, up and down for minutes. To switch, pause, then move straight the other way.")
+                Text("Sideways for the hour, up and down for minutes. Rest on a minute for single minutes.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -218,9 +219,6 @@ struct TimeScrubReadoutView: View {
                     .foregroundStyle(.secondary)
                 wheels
                 hourStrip
-                Text(status)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 20)
@@ -229,20 +227,18 @@ struct TimeScrubReadoutView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
         .allowsHitTesting(false)
-        .onAppear { shown = readout.time }
-        .onChange(of: readout.time) { _, new in roll(to: new) }
     }
 
     private var wheels: some View {
         HStack(spacing: 0) {
-            TimeWheel(roll: hourRoll, active: readout.axis == .hours) { offset in
+            TimeWheel(fraction: readout.hourFraction, active: readout.axis == .hours) { offset in
                 let h = ((hour + offset) % 24 + 24) % 24
                 return String(format: "%02d", h % 12 == 0 ? 12 : h % 12)
             }
             Text(":")
                 .font(TimeWheel.font)
                 .padding(.bottom, 4)
-            TimeWheel(roll: minuteRoll, active: readout.axis == .minutes) { offset in
+            TimeWheel(fraction: readout.minuteFraction, active: readout.axis == .minutes) { offset in
                 var m = minute
                 for _ in 0..<abs(offset) {
                     m = TimeScrubber.minute(after: m, step: readout.stepMinutes, direction: offset > 0 ? 1 : -1)
@@ -261,29 +257,6 @@ struct TimeScrubReadoutView: View {
         )
     }
 
-    /// Counts the rows each wheel moved since the last time shown.
-    private func roll(to new: Date) {
-        guard let old = shown else { shown = new; return }
-        shown = new
-        let oldHour = cal.component(.hour, from: old)
-        let oldMinute = cal.component(.minute, from: old)
-        let hourDelta = ((hour - oldHour) % 24 + 36) % 24 - 12
-        let minuteDelta = ((minute - oldMinute) % 60 + 90) % 60 - 30
-        hourRoll += hourDelta
-        if minuteDelta != 0 {
-            let rows = Int((Double(minuteDelta) / Double(max(readout.stepMinutes, 1))).rounded())
-            minuteRoll += rows == 0 ? (minuteDelta > 0 ? 1 : -1) : rows
-        }
-    }
-
-    private var status: String {
-        switch readout.axis {
-        case .hours?: "Hours"
-        case .minutes?: readout.stepMinutes == 1 ? "Minutes, 1 min steps" : "Minutes, \(readout.stepMinutes) min steps (slow down for 1)"
-        case nil: "Drag sideways for hours, up or down for minutes"
-        }
-    }
-
     /// 24 ticks, one per hour, with the current one lit; taller at 6, noon and 6 PM.
     private var hourStrip: some View {
         HStack(alignment: .bottom, spacing: 3) {
@@ -297,12 +270,12 @@ struct TimeScrubReadoutView: View {
     }
 }
 
-/// One drum of the readout: the current value in the middle, two neighbors
-/// above and below fading out. Later values sit below, as in iOS pickers, so
-/// dragging up rolls them into the middle.
+/// One drum of the readout: the current value in the middle, neighbors above
+/// and below fading out. Later values sit below, as in iOS pickers, so
+/// dragging up rolls them toward the middle.
 struct TimeWheel: View {
-    /// Rows rolled so far; each row keeps its identity, so a change rolls rather than swaps.
-    let roll: Int
+    /// How far the drum has turned toward the next row (positive is toward later).
+    let fraction: Double
     let active: Bool
     /// The label `offset` rows from the middle (positive is later, below).
     let label: (Int) -> String
@@ -312,19 +285,19 @@ struct TimeWheel: View {
 
     var body: some View {
         ZStack {
-            ForEach(Array(roll - 3 ... roll + 3), id: \.self) { row in
-                let offset = row - roll
-                let distance = abs(offset)
+            ForEach(-3...3, id: \.self) { offset in
+                let position = Double(offset) - fraction
+                let distance = abs(position)
                 Text(label(offset))
                     .font(Self.font)
                     .foregroundStyle(offset == 0 && active ? Color.accentColor : Color.primary)
-                    .opacity(distance == 0 ? 1 : distance == 1 ? 0.45 : distance == 2 ? 0.18 : 0)
-                    .scaleEffect(y: distance == 0 ? 1 : distance == 1 ? 0.82 : 0.6)
-                    .offset(y: CGFloat(offset) * Self.rowHeight * (distance >= 2 ? 0.88 : 1))
+                    .opacity(distance <= 1 ? 1 - 0.55 * distance : max(0, 0.45 - 0.27 * (distance - 1)))
+                    .scaleEffect(x: 1, y: max(0.5, 1 - 0.18 * distance))
+                    // Rows beyond the neighbors bunch up a little, like a drum's curve.
+                    .offset(y: CGFloat((position < 0 ? -1 : 1) * (min(distance, 1) + max(distance - 1, 0) * 0.84)) * Self.rowHeight)
             }
         }
         .frame(width: 58, height: Self.rowHeight * 4.4)
         .clipped()
-        .animation(TimeScrubTuning.wheelRoll > 0 ? .easeOut(duration: TimeScrubTuning.wheelRoll) : nil, value: roll)
     }
 }
