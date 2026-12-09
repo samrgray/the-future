@@ -24,6 +24,8 @@ struct EventEditorView: View {
     @State private var confirmingDelete = false
     @State private var choosingSaveScope = false
     @FocusState private var titleFocused: Bool
+    /// The live time shown over the form while a time is being dragged.
+    @State private var timeReadout: TimeScrubReadout?
 
     /// New event on `day`.
     init(newOn day: Date, calendarID: String, onSaved: @escaping (CalendarEvent?) -> Void = { _ in }) {
@@ -75,17 +77,30 @@ struct EventEditorView: View {
                         get: { draft.isAllDay },
                         set: { draft.setAllDay($0) }
                     ))
-                    DatePicker(
-                        "Starts",
-                        selection: Binding(get: { draft.start }, set: { draft.moveStart(to: $0) }),
-                        displayedComponents: draft.isAllDay ? [.date] : [.date, .hourAndMinute]
-                    )
-                    DatePicker(
-                        "Ends",
-                        selection: $draft.end,
-                        in: draft.start...,
-                        displayedComponents: draft.isAllDay ? [.date] : [.date, .hourAndMinute]
-                    )
+                    LabeledContent("Starts") {
+                        HStack(spacing: 6) {
+                            DatePicker("Starts", selection: Binding(
+                                get: { draft.start },
+                                set: { draft.moveStart(to: Self.date($0, keepingTimeOf: draft.start)) }
+                            ), displayedComponents: [.date])
+                            .labelsHidden()
+                            if !draft.isAllDay {
+                                DragTimeField(label: "Starts", time: draft.start, onChange: { draft.moveStart(to: $0) }, readout: $timeReadout)
+                            }
+                        }
+                    }
+                    LabeledContent("Ends") {
+                        HStack(spacing: 6) {
+                            DatePicker("Ends", selection: Binding(
+                                get: { draft.end },
+                                set: { draft.end = max(Self.date($0, keepingTimeOf: draft.end), draft.start) }
+                            ), in: Calendar.current.startOfDay(for: draft.start)..., displayedComponents: [.date])
+                            .labelsHidden()
+                            if !draft.isAllDay {
+                                DragTimeField(label: "Ends", time: draft.end, earliest: draft.start, onChange: { draft.end = max($0, draft.start) }, readout: $timeReadout)
+                            }
+                        }
+                    }
                 }
 
                 Section {
@@ -153,6 +168,15 @@ struct EventEditorView: View {
                     }
                 }
             }
+            .scrollDisabled(timeReadout.map { !$0.isHint } ?? false)
+            .overlay(alignment: .top) {
+                if let timeReadout {
+                    TimeScrubReadoutView(readout: timeReadout)
+                        .padding(.top, 8)
+                        .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: timeReadout == nil)
             .navigationTitle(isEditing ? "Edit Event" : "New Event")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -238,6 +262,13 @@ struct EventEditorView: View {
             }
             .task { await loadSeries() }
         }
+    }
+
+    /// `day`'s date with the hour and minute of `time`, since the date pickers only show dates.
+    private static func date(_ day: Date, keepingTimeOf time: Date) -> Date {
+        let cal = Calendar.current
+        let parts = cal.dateComponents([.hour, .minute], from: time)
+        return cal.date(bySettingHour: parts.hour ?? 0, minute: parts.minute ?? 0, second: 0, of: day) ?? day
     }
 
     /// Which occurrences of a repeating event a save or delete applies to.
