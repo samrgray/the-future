@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Creates a new event, or edits or deletes an existing one.
 struct EventEditorView: View {
@@ -29,6 +30,9 @@ struct EventEditorView: View {
     /// Linked: changing the start moves the end too, keeping the duration.
     /// Unlinked: start and end change independently.
     @State private var durationLinked = true
+    /// While the duration is dragged sideways: its length in minutes when the
+    /// drag began, or nil for a drag that started out vertical (a scroll).
+    @State private var durationDrag: Int??
     /// Email guests about this save (invitations, changes, cancellations).
     @State private var notifyGuests = true
 
@@ -192,6 +196,8 @@ struct EventEditorView: View {
                 }
             }
             .scrollDisabled(timeScrub.isDragging)
+            // Lets the duration row be shorter than a standard row.
+            .environment(\.defaultMinListRowHeight, 20)
             .overlay(alignment: .top) {
                 ZonedTimeScrubOverlay(state: timeScrub, startZone: draft.startZone, endZone: draft.endZone)
             }
@@ -290,7 +296,14 @@ struct EventEditorView: View {
             Text(Self.durationText(from: draft.start, to: draft.end))
                 .font(.subheadline)
                 .monospacedDigit()
-                .foregroundStyle(endsBeforeStart ? Color.red : Color.secondary)
+                .foregroundStyle(endsBeforeStart ? Color.red : (durationDrag ?? nil) != nil ? Color.primary : Color.secondary)
+                .padding(.vertical, 4)
+                .padding(.leading, 40)
+                .contentShape(Rectangle())
+                .simultaneousGesture(durationDragGesture)
+                .accessibilityAdjustableAction { direction in
+                    setDuration(Self.duration(stepping: currentDurationMinutes, by: direction == .increment ? 1 : -1))
+                }
             Button {
                 durationLinked.toggle()
             } label: {
@@ -314,6 +327,50 @@ struct EventEditorView: View {
             .accessibilityHint("Toggles whether changing the start moves the end")
         }
         .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+        .frame(height: 26)
+    }
+
+    private var currentDurationMinutes: Int {
+        Int((draft.end.timeIntervalSince(draft.start) / 60).rounded())
+    }
+
+    /// Sideways on the duration changes it, and so the end, in 15-minute steps
+    /// (right is longer), snapping to multiples of 15. A drag that starts out
+    /// vertical is left to the form's scrolling.
+    private var durationDragGesture: some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { value in
+                let t = value.translation
+                if durationDrag == nil {
+                    durationDrag = abs(t.width) > abs(t.height) ? .some(currentDurationMinutes) : .some(nil)
+                }
+                guard let base = durationDrag ?? nil else { return }
+                let steps = Int((t.width / Self.durationStepPoints).rounded(.towardZero))
+                let target = Self.duration(stepping: base, by: steps)
+                if target != currentDurationMinutes {
+                    setDuration(target)
+                    UISelectionFeedbackGenerator().selectionChanged()
+                }
+            }
+            .onEnded { _ in durationDrag = nil }
+    }
+
+    /// Points of sideways drag per 15-minute step.
+    private static let durationStepPoints: CGFloat = 18
+    private static let durationStepMinutes = 15
+
+    /// `minutes` moved `steps` multiples of 15 up or down, snapping to multiples of 15.
+    private static func duration(stepping minutes: Int, by steps: Int) -> Int {
+        guard steps != 0 else { return minutes }
+        let q = Double(minutes) / Double(durationStepMinutes)
+        let n = steps > 0 ? q.rounded(.down) + Double(steps) : q.rounded(.up) + Double(steps)
+        let result = Int(n) * durationStepMinutes
+        return minutes >= 0 ? max(0, result) : result
+    }
+
+    private func setDuration(_ minutes: Int) {
+        draft.end = draft.start.addingTimeInterval(TimeInterval(minutes * 60))
     }
 
     /// "1 hr 30 min", "45 min", "2 days 1 hr"; negative when the end is before the start.
