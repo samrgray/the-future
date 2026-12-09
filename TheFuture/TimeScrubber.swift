@@ -231,9 +231,13 @@ struct TimeScrubber {
         }
     }
 
-    /// Once in single minutes, a drag stays there, even across switches to hours and back.
+    /// Single minutes stay on across switches, unless you leave the minutes on
+    /// a multiple of 5 for the hours; then the minute wheel goes back to 5s.
     private mutating func lock(_ new: Axis) {
         axis = new
+        if new == .hours, minute % T.coarseMinutes == 0 {
+            stepMinutes = T.coarseMinutes
+        }
         pending = 0
         baseHour = hour
         hourTravel = 0
