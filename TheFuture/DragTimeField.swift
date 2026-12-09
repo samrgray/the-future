@@ -351,7 +351,9 @@ struct HourWheel: View {
 
     /// Width per hour; labels are centered in it, so the hours are evenly spaced.
     static let columnWidth: CGFloat = 40
-    static let captionHeight: CGFloat = 14
+    static let captionHeight: CGFloat = 16
+    /// How many columns wide the strip is; the chosen hour takes the last.
+    static let visibleColumns: CGFloat = 3.2
     /// Columns shown to the left of the chosen hour, fading out.
     static let leftColumns: Double = 2.2
     /// Columns to the right of the chosen hour at which a label is fully gone.
@@ -361,30 +363,36 @@ struct HourWheel: View {
     static let laterOnLeft = false
 
     var body: some View {
-        ZStack(alignment: .trailing) {
+        // Each hour is placed at an exact point, so columns can't bunch up or
+        // drift away from the colon: the chosen hour's column ends at the
+        // strip's right edge, beside the colon.
+        let width = Self.columnWidth * Self.visibleColumns
+        let height = TimeWheel.rowHeight + 2 * Self.captionHeight
+        ZStack {
             ForEach(rows) { row in
                 let x = Self.laterOnLeft ? -row.position : row.position
-                // Every hour carries its AM or PM in a band below the digits, with
-                // a matching empty band above so the digits stay level with the minutes.
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: Self.captionHeight)
                     Text(row.label)
                         .font(TimeWheel.font)
+                        .lineLimit(1)
                         .frame(width: Self.columnWidth, height: TimeWheel.rowHeight)
                     Text(row.caption ?? "")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                        .frame(width: Self.columnWidth, height: Self.captionHeight, alignment: .top)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.primary.opacity(0.6))
+                        .lineLimit(1)
+                        .frame(width: Self.columnWidth, height: Self.captionHeight)
                 }
-                    .opacity(x >= 0
-                             ? max(0, 1 - x / Self.rightFadeColumns)
-                             : max(0, 1 + x / Self.leftColumns))
-                    .scaleEffect(x: max(0.6, 1 - 0.15 * abs(x)), y: 1, anchor: .trailing)
-                    .offset(x: CGFloat(x) * Self.columnWidth)
+                .opacity(x >= 0
+                         ? max(0, 1 - x / Self.rightFadeColumns)
+                         : max(0, 1 + x / Self.leftColumns))
+                .position(
+                    x: width - Self.columnWidth / 2 + CGFloat(x) * Self.columnWidth,
+                    // The digits sit on the middle line, level with the minutes.
+                    y: height / 2 + Self.captionHeight / 2
+                )
             }
         }
-        .frame(width: Self.columnWidth * 3.2, height: TimeWheel.rowHeight + 2 * Self.captionHeight, alignment: .trailing)
+        .frame(width: width, height: height)
         .transaction { $0.animation = nil }
     }
 }
