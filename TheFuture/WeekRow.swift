@@ -406,9 +406,14 @@ extension View {
     /// instead of ending in "…". The fade is a mask on the text alone, so it works over
     /// any background. Titles that end well short of the edge are untouched.
     func fadeTruncated(fade: CGFloat = 12) -> some View {
-        lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        // The text rides in an overlay, so its full width never sizes the chip: the chip
+        // takes the space it's given, and the clip and fade cut the text to it.
+        Color.clear
+            .overlay(alignment: .leading) {
+                lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .clipped()
             .mask {
                 HStack(spacing: 0) {
                     Rectangle()
