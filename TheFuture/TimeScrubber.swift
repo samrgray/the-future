@@ -34,6 +34,9 @@ enum TimeScrubTuning {
     /// reachable from any press point.
     static let edgeZone: CGFloat = 28
     static let edgeHoursPerSecond: Double = 3
+    /// -1: dragging right goes earlier, so the hour strip (earlier hours on the
+    /// left) moves with the finger, like the minute wheel. 1: right is later.
+    static let hourDragDirection: Double = -1
 
     // MARK: Minutes (vertical)
 
@@ -235,9 +238,9 @@ struct TimeScrubber {
             // Holding near an edge keeps going, whether or not the finger moves.
             let tick = width / CGFloat(T.hoursAcrossScreen)
             if point.x < T.edgeZone && point.x < startX - tick {
-                hourTravel -= T.edgeHoursPerSecond * dt
+                hourTravel -= T.hourDragDirection * T.edgeHoursPerSecond * dt
             } else if point.x > width - T.edgeZone && point.x > startX + tick {
-                hourTravel += T.edgeHoursPerSecond * dt
+                hourTravel += T.hourDragDirection * T.edgeHoursPerSecond * dt
             }
             while hourTravel - Double(hourSteps) > T.valueStickiness { hourSteps += 1 }
             while hourTravel - Double(hourSteps) < -T.valueStickiness { hourSteps -= 1 }
@@ -266,7 +269,7 @@ struct TimeScrubber {
     }
 
     private mutating func moveHours(by dx: CGFloat) {
-        hourTravel += Double(dx / (width / CGFloat(T.hoursAcrossScreen)))
+        hourTravel += T.hourDragDirection * Double(dx / (width / CGFloat(T.hoursAcrossScreen)))
     }
 
     private mutating func moveMinutes(by dy: CGFloat) {
