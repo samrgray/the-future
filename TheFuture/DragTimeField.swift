@@ -63,9 +63,17 @@ struct DragTimeField: View {
 
     @State private var driver = ScrubDriver()
     @State private var active = false
+    /// The event's zone for this time; the field shows that zone's clock.
+    @Environment(\.timeZone) private var timeZone
+
+    private var cal: Calendar {
+        var cal = Calendar.current
+        cal.timeZone = timeZone
+        return cal
+    }
 
     var body: some View {
-        Self.timeText(time)
+        Self.timeText(time, in: timeZone)
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
             .background(
@@ -84,7 +92,7 @@ struct DragTimeField: View {
             ))
             .accessibilityElement()
             .accessibilityLabel("\(label) time")
-            .accessibilityValue(time.formatted(date: .omitted, time: .shortened))
+            .accessibilityValue(time.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: timeZone)))
             .accessibilityAdjustableAction { direction in
                 let minutes = direction == .increment ? 5 : -5
                 onChange(time.addingTimeInterval(TimeInterval(minutes * 60)))
@@ -93,8 +101,9 @@ struct DragTimeField: View {
 
     /// "9:05 AM": room for a two-digit hour, digits of equal width, and room for
     /// the wider of AM and PM keep every character in place while dragging.
-    static func timeText(_ time: Date) -> some View {
-        let cal = Calendar.current
+    static func timeText(_ time: Date, in zone: TimeZone = .current) -> some View {
+        var cal = Calendar.current
+        cal.timeZone = zone
         let hour = cal.component(.hour, from: time)
         let minute = cal.component(.minute, from: time)
         return HStack(spacing: 4) {
@@ -115,7 +124,7 @@ struct DragTimeField: View {
     }
 
     private func begin(at point: CGPoint, width: CGFloat) {
-        let cal = Calendar.current
+        let cal = self.cal
         let day = time
         active = true
         driver.begin(
@@ -259,7 +268,12 @@ struct TimeDragRecognizer: UIGestureRecognizerRepresentable {
 struct TimeScrubReadoutView: View {
     let readout: TimeScrubReadout
 
-    private var cal: Calendar { Calendar.current }
+    @Environment(\.timeZone) private var timeZone
+    private var cal: Calendar {
+        var cal = Calendar.current
+        cal.timeZone = timeZone
+        return cal
+    }
     private var hour: Int { cal.component(.hour, from: readout.time) }
     private var minute: Int { cal.component(.minute, from: readout.time) }
 

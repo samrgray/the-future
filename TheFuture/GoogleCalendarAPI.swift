@@ -337,7 +337,9 @@ struct GoogleCalendarAPI: Sendable {
             canModify: e.organizer == nil || e.organizer?.isSelf == true || e.guestsCanModify == true,
             recurrence: e.recurrence,
             ruleID: e.extendedProperties?.privateProperties?[SmartRules.ruleKey],
-            ruleSlot: e.extendedProperties?.privateProperties?[SmartRules.slotKey]
+            ruleSlot: e.extendedProperties?.privateProperties?[SmartRules.slotKey],
+            startTimeZone: startValue.date == nil ? startValue.timeZone : nil,
+            endTimeZone: endValue.date == nil ? endValue.timeZone : nil
         )
     }
 }
@@ -415,6 +417,7 @@ private struct APIExtendedProperties: Decodable {
 private struct APIDate: Decodable {
     let date: String?
     let dateTime: String?
+    let timeZone: String?
 }
 
 private struct APIAttendee: Decodable {

@@ -35,6 +35,11 @@ struct EventDetailView: View {
                     DetailRow(icon: "clock") {
                         Text(EventFormat.when(event))
                     }
+                    if let zones = event.foreignTimeZones {
+                        DetailRow(icon: "globe") {
+                            Text(EventFormat.inOwnZones(event, start: zones.start, end: zones.end))
+                        }
+                    }
                     if let calendar = store.calendar(for: event) {
                         DetailRow(icon: "calendar") {
                             Text(calendar.name)
@@ -154,6 +159,26 @@ enum EventFormat {
         }
         f.timeStyle = .short
         return f.string(from: event.start, to: event.end)
+    }
+
+    /// The times on the clocks of the event's own zones, such as
+    /// "9:00 AM – 10:00 AM London time" or "9:00 AM London – 5:00 PM New York".
+    /// Dates are added where a zone's day differs from this device's.
+    static func inOwnZones(_ event: CalendarEvent, start startZone: TimeZone, end endZone: TimeZone) -> String {
+        let device = Calendar.current
+        var startCal = device
+        startCal.timeZone = startZone
+        var endCal = device
+        endCal.timeZone = endZone
+        let day: (Date, Calendar) -> DateComponents = { $1.dateComponents([.year, .month, .day], from: $0) }
+        let startDated = day(event.start, startCal) != day(event.start, device)
+        let endDated = day(event.end, endCal) != day(event.start, startCal)
+        let startText = startDated ? TimeZoneNames.dayAndTime(event.start, in: startZone) : TimeZoneNames.time(event.start, in: startZone)
+        let endText = endDated ? TimeZoneNames.dayAndTime(event.end, in: endZone) : TimeZoneNames.time(event.end, in: endZone)
+        if startZone.identifier == endZone.identifier {
+            return "\(startText) – \(endText) \(TimeZoneNames.city(startZone)) time (\(TimeZoneNames.offset(startZone, at: event.start)))"
+        }
+        return "\(startText) \(TimeZoneNames.city(startZone)) – \(endText) \(TimeZoneNames.city(endZone))"
     }
 
     static func timeRange(_ event: CalendarEvent, on day: Date) -> String {

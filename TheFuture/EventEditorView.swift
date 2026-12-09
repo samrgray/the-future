@@ -86,7 +86,7 @@ struct EventEditorView: View {
                         HStack(spacing: 6) {
                             DatePicker("Starts", selection: Binding(
                                 get: { draft.start },
-                                set: { draft.moveStart(to: Self.date($0, keepingTimeOf: draft.start), keepingDuration: durationLinked) }
+                                set: { draft.moveStart(to: Self.date($0, keepingTimeOf: draft.start, in: draft.startZone), keepingDuration: durationLinked) }
                             ), displayedComponents: [.date])
                             .labelsHidden()
                             if !draft.isAllDay {
@@ -94,6 +94,7 @@ struct EventEditorView: View {
                             }
                         }
                     }
+                    .environment(\.timeZone, draft.isAllDay ? .current : draft.startZone)
                     if !draft.isAllDay {
                         durationRow
                     }
@@ -101,12 +102,20 @@ struct EventEditorView: View {
                         HStack(spacing: 6) {
                             DatePicker("Ends", selection: Binding(
                                 get: { draft.end },
-                                set: { draft.end = Self.date($0, keepingTimeOf: draft.end) }
-                            ), in: Calendar.current.startOfDay(for: draft.start)..., displayedComponents: [.date])
+                                set: { draft.end = Self.date($0, keepingTimeOf: draft.end, in: draft.endZone) }
+                            ), in: Self.startOfDay(draft.start, in: draft.endZone)..., displayedComponents: [.date])
                             .labelsHidden()
                             if !draft.isAllDay {
                                 DragTimeField(label: "Ends", time: draft.end, isInvalid: endsBeforeStart, onChange: { draft.end = $0 }, scrub: timeScrub)
                             }
+                        }
+                    }
+                    .environment(\.timeZone, draft.isAllDay ? .current : draft.endZone)
+                    if !draft.isAllDay {
+                        NavigationLink {
+                            TimeZoneOptionsView(draft: $draft)
+                        } label: {
+                            LabeledContent("Time zone", value: TimeZoneNames.summary(start: draft.startZone, end: draft.endZone, at: draft.start))
                         }
                     }
                 }
@@ -178,7 +187,7 @@ struct EventEditorView: View {
             }
             .scrollDisabled(timeScrub.isDragging)
             .overlay(alignment: .top) {
-                TimeScrubOverlay(state: timeScrub)
+                ZonedTimeScrubOverlay(state: timeScrub, startZone: draft.startZone, endZone: draft.endZone)
             }
             .animation(.easeOut(duration: 0.15), value: timeScrub.isShown)
             .navigationTitle(isEditing ? "Edit Event" : "New Event")
@@ -317,11 +326,19 @@ struct EventEditorView: View {
         return sign + parts.joined(separator: " ")
     }
 
-    /// `day`'s date with the hour and minute of `time`, since the date pickers only show dates.
-    private static func date(_ day: Date, keepingTimeOf time: Date) -> Date {
-        let cal = Calendar.current
+    /// `day`'s date with the hour and minute of `time`, since the date pickers
+    /// only show dates. Both are read on `zone`'s clock, as the pickers show them.
+    private static func date(_ day: Date, keepingTimeOf time: Date, in zone: TimeZone) -> Date {
+        var cal = Calendar.current
+        cal.timeZone = zone
         let parts = cal.dateComponents([.hour, .minute], from: time)
         return cal.date(bySettingHour: parts.hour ?? 0, minute: parts.minute ?? 0, second: 0, of: day) ?? day
+    }
+
+    private static func startOfDay(_ date: Date, in zone: TimeZone) -> Date {
+        var cal = Calendar.current
+        cal.timeZone = zone
+        return cal.startOfDay(for: date)
     }
 
     /// Which occurrences of a repeating event a save or delete applies to.

@@ -51,6 +51,10 @@ struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
     /// calendar, and the day (yyyy-MM-dd) the rule produced before adjusting.
     var ruleID: String? = nil
     var ruleSlot: String? = nil
+    /// IANA zones Google has for a timed event's start and end, such as
+    /// "Europe/London". Nil when the event uses its calendar's zone.
+    var startTimeZone: String? = nil
+    var endTimeZone: String? = nil
 
     var isGenerated: Bool { ruleID != nil }
 
@@ -61,6 +65,19 @@ struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
 
     /// The last instant the event occupies, for working out which days it covers.
     var lastMoment: Date { end > start ? end.addingTimeInterval(-1) : start }
+
+    /// The zones to show beside the times, when either keeps a different
+    /// clock from this device's at the time it applies. Nil otherwise.
+    var foreignTimeZones: (start: TimeZone, end: TimeZone)? {
+        guard !isAllDay else { return nil }
+        let device = TimeZone.current
+        let startZone = startTimeZone.flatMap(TimeZone.init(identifier:)) ?? device
+        let endZone = endTimeZone.flatMap(TimeZone.init(identifier:)) ?? startZone
+        guard startZone.secondsFromGMT(for: start) != device.secondsFromGMT(for: start)
+                || endZone.secondsFromGMT(for: end) != device.secondsFromGMT(for: end)
+        else { return nil }
+        return (startZone, endZone)
+    }
 
     func spansMultipleDays(in cal: Calendar) -> Bool {
         !cal.isDate(start, inSameDayAs: lastMoment)

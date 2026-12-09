@@ -17,6 +17,14 @@ struct EventDraft: Equatable {
     var recurrenceExtras: [String] = []
     /// The series has a rule the editor can't show or change.
     var recurrenceUnreadable = false
+    /// IANA zones for a timed event's start and end. The editor shows each
+    /// time on its zone's clock; Google gets them as start/end.timeZone.
+    var startTimeZoneID: String = TimeZone.current.identifier
+    var endTimeZoneID: String = TimeZone.current.identifier
+
+    var startZone: TimeZone { TimeZone(identifier: startTimeZoneID) ?? .current }
+    var endZone: TimeZone { TimeZone(identifier: endTimeZoneID) ?? .current }
+    var hasSeparateTimeZones: Bool { startTimeZoneID != endTimeZoneID }
 
     private static var cal: Calendar { Calendar.current }
 
@@ -62,6 +70,14 @@ struct EventDraft: Equatable {
         calendarID = event.calendarID
         location = event.location ?? ""
         notes = Self.plainText(event.notes ?? "")
+        if let zone = event.startTimeZone, TimeZone(identifier: zone) != nil {
+            startTimeZoneID = zone
+        }
+        if let zone = event.endTimeZone, TimeZone(identifier: zone) != nil {
+            endTimeZoneID = zone
+        } else {
+            endTimeZoneID = startTimeZoneID
+        }
         if let lines = event.recurrence {
             recurrence = Recurrence(lines: lines, start: event.start, calendar: cal)
             recurrenceExtras = lines.filter { !$0.uppercased().hasPrefix("RRULE:") }
@@ -99,10 +115,35 @@ struct EventDraft: Equatable {
             end = max(cal.startOfDay(for: end), start)
         } else {
             let day = start
-            start = cal.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
+            var zoned = cal
+            zoned.timeZone = startZone
+            start = zoned.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
             end = start.addingTimeInterval(3600)
         }
         isAllDay = allDay
+    }
+
+    /// Puts the start in `zone`, keeping the time its clock shows, as Google
+    /// Calendar does. Without separate zones the end moves to it too.
+    mutating func setStartTimeZone(_ zone: TimeZone, movingEnd: Bool = true) {
+        start = Self.sameClockTime(start, from: startZone, to: zone)
+        startTimeZoneID = zone.identifier
+        if movingEnd { setEndTimeZone(zone) }
+    }
+
+    mutating func setEndTimeZone(_ zone: TimeZone) {
+        end = Self.sameClockTime(end, from: endZone, to: zone)
+        endTimeZoneID = zone.identifier
+    }
+
+    /// The moment `zone`'s clock shows what `old`'s clock showed at `date`.
+    static func sameClockTime(_ date: Date, from old: TimeZone, to zone: TimeZone) -> Date {
+        var from = Calendar(identifier: .gregorian)
+        from.timeZone = old
+        var to = Calendar(identifier: .gregorian)
+        to.timeZone = zone
+        let parts = from.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return to.date(from: parts) ?? date
     }
 
     /// JSON for Google. With `original`, only what changed (for PATCH);
@@ -122,13 +163,14 @@ struct EventDraft: Equatable {
         let sendRule = recurrence != nil && (!patching || recurrence != original?.recurrence)
         // A repeating timed event needs a time zone on its start, so send the
         // times with a new rule in case the event was saved without one.
-        if !patching || sendRule || isAllDay != original?.isAllDay || start != original?.start || end != original?.end {
+        if !patching || sendRule || isAllDay != original?.isAllDay || start != original?.start || end != original?.end
+            || startTimeZoneID != original?.startTimeZoneID || endTimeZoneID != original?.endTimeZoneID {
             let cal = Self.cal
             let exclusiveEnd = isAllDay
                 ? (cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: end)) ?? end)
                 : end
-            body["start"] = time(start, clearingOthers: patching)
-            body["end"] = time(exclusiveEnd, clearingOthers: patching)
+            body["start"] = time(start, zone: startZone, clearingOthers: patching)
+            body["end"] = time(exclusiveEnd, zone: endZone, clearingOthers: patching)
         }
 
         if sendRule, let recurrence {
@@ -157,7 +199,7 @@ struct EventDraft: Equatable {
 
     /// When patching, the unused form is sent as null so switching between
     /// all-day and timed doesn't leave both set.
-    private func time(_ date: Date, clearingOthers: Bool) -> [String: Any] {
+    private func time(_ date: Date, zone: TimeZone, clearingOthers: Bool) -> [String: Any] {
         if isAllDay {
             var value: [String: Any] = ["date": Self.dayFormatter.string(from: date)]
             if clearingOthers {
@@ -166,9 +208,12 @@ struct EventDraft: Equatable {
             }
             return value
         }
+        // The wall-clock time in the event's own zone, so Google shows what was picked.
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = zone
         var value: [String: Any] = [
-            "dateTime": Self.timeFormatter.string(from: date),
-            "timeZone": TimeZone.current.identifier,
+            "dateTime": formatter.string(from: date),
+            "timeZone": zone.identifier,
         ]
         if clearingOthers { value["date"] = NSNull() }
         return value
@@ -180,12 +225,6 @@ struct EventDraft: Equatable {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = .current
         f.dateFormat = "yyyy-MM-dd"
-        return f
-    }
-
-    private static var timeFormatter: ISO8601DateFormatter {
-        let f = ISO8601DateFormatter()
-        f.timeZone = .current
         return f
     }
 

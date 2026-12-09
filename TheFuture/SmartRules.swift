@@ -20,6 +20,28 @@ struct SmartRule: Codable, Equatable {
     /// The last slot already created. A missing occurrence up to here was
     /// deleted by hand and isn't made again.
     var generatedThrough: Date?
+    /// Timed events: the zones whose clocks the start and end follow. Nil
+    /// (rules saved before time zones) means this device's zone.
+    var startTimeZone: String?
+    var endTimeZone: String?
+
+    /// The first slot's date: the start's day on the rule's own clock, as a
+    /// day on this device's calendar, which slots are counted in.
+    var startDay: Date { Self.day(of: start, zone: zone) }
+
+    /// `date`'s day on `zone`'s clock, as midnight on this device's calendar.
+    static func day(of date: Date, zone: TimeZone, calendar cal: Calendar = .current) -> Date {
+        var zoned = cal
+        zoned.timeZone = zone
+        let parts = zoned.dateComponents([.year, .month, .day], from: date)
+        return cal.date(from: parts) ?? cal.startOfDay(for: date)
+    }
+
+    /// The zone whose clock sets each occurrence's day and time.
+    var zone: TimeZone {
+        guard !isAllDay, let startTimeZone, let zone = TimeZone(identifier: startTimeZone) else { return .current }
+        return zone
+    }
 
     init(draft: EventDraft, recurrence: Recurrence, calendar cal: Calendar = .current) {
         self.recurrence = recurrence
@@ -32,7 +54,14 @@ struct SmartRule: Codable, Equatable {
         allDayDays = max(1, cal.dayCount(from: draft.start, to: draft.end) + 1)
         calendarID = draft.calendarID
         generatedThrough = nil
+        if !draft.isAllDay {
+            startTimeZone = draft.startTimeZoneID
+            endTimeZone = draft.endTimeZoneID
+        }
     }
+
+    /// `date`'s day on this rule's clock.
+    func draftDay(of date: Date) -> Date { Self.day(of: date, zone: zone) }
 
     /// The event for one occurrence, on `day`.
     func draft(on day: Date, calendar cal: Calendar = .current) -> EventDraft {
@@ -42,12 +71,23 @@ struct SmartRule: Codable, Equatable {
             start = cal.startOfDay(for: day)
             end = cal.date(byAdding: .day, value: allDayDays - 1, to: start) ?? start
         } else {
-            let time = cal.dateComponents([.hour, .minute], from: self.start)
-            start = cal.date(bySettingHour: time.hour ?? 9, minute: time.minute ?? 0, second: 0, of: day) ?? day
+            // The slot's date, at the rule's time on its own zone's clock.
+            var zoned = cal
+            zoned.timeZone = zone
+            var parts = cal.dateComponents([.year, .month, .day], from: day)
+            let time = zoned.dateComponents([.hour, .minute], from: self.start)
+            parts.hour = time.hour ?? 9
+            parts.minute = time.minute ?? 0
+            start = zoned.date(from: parts) ?? day
             end = start.addingTimeInterval(duration)
         }
-        return EventDraft(title: title, isAllDay: isAllDay, start: start, end: end,
-                          calendarID: calendarID, location: location, notes: notes)
+        var draft = EventDraft(title: title, isAllDay: isAllDay, start: start, end: end,
+                               calendarID: calendarID, location: location, notes: notes)
+        if !isAllDay {
+            draft.startTimeZoneID = zone.identifier
+            draft.endTimeZoneID = endTimeZone.flatMap { TimeZone(identifier: $0)?.identifier } ?? zone.identifier
+        }
+        return draft
     }
 }
 
@@ -82,6 +122,13 @@ final class SmartRules: ObservableObject {
     }
 
     nonisolated static func key(_ day: Date) -> String { dayFormatter.string(from: day) }
+    /// The day an occurrence is on by its rule's own clock, to compare with
+    /// the stored day, which was the slot's date.
+    nonisolated static func key(_ date: Date, in zone: TimeZone) -> String {
+        let f = dayFormatter
+        f.timeZone = zone
+        return f.string(from: date)
+    }
     nonisolated static func day(_ key: String) -> Date? { dayFormatter.date(from: key) }
 
     // MARK: - Rule records
@@ -104,8 +151,8 @@ final class SmartRules: ObservableObject {
     /// The rule record's event body: an all-day marker on the start day,
     /// with the rule as JSON in its description.
     private func recordBody(_ rule: SmartRule) throws -> Data {
-        let day = Self.key(rule.start)
-        let next = Self.key(cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: rule.start)) ?? rule.start)
+        let day = Self.key(rule.startDay)
+        let next = Self.key(cal.date(byAdding: .day, value: 1, to: rule.startDay) ?? rule.startDay)
         let body: [String: Any] = [
             "summary": "↻ " + (rule.title.isEmpty ? "(No title)" : rule.title),
             "description": try encode(rule),
@@ -135,8 +182,8 @@ final class SmartRules: ObservableObject {
         guard let calendarID = try await rulesCalendar(create: true) else { return }
         var rule = SmartRule(draft: draft, recurrence: recurrence, calendar: cal)
         // The first slot is the rule's start, so the defaults (“the start's day”) stay put.
-        if let first = recurrence.slots(start: draft.start, through: horizonEnd(for: recurrence), calendar: cal).first,
-           !cal.isDate(first, inSameDayAs: draft.start) {
+        if let first = recurrence.slots(start: rule.startDay, through: horizonEnd(for: recurrence), calendar: cal).first,
+           !cal.isDate(first, inSameDayAs: rule.startDay) {
             rule.start = rule.draft(on: first, calendar: cal).start
         }
         let record = try await api.insert(calendarID: calendarID, body: recordBody(rule), palette: [:])
@@ -180,7 +227,7 @@ final class SmartRules: ObservableObject {
         var rule = rule
         let today = cal.startOfDay(for: Date())
         let through = horizonEnd(for: rule.recurrence)
-        let slots = rule.recurrence.slots(start: rule.start, through: through, calendar: cal)
+        let slots = rule.recurrence.slots(start: rule.startDay, through: through, calendar: cal)
 
         // Days off: chosen weekdays, plus any day with an event on a holiday calendar.
         var holidays: Set<String> = []
@@ -223,7 +270,7 @@ final class SmartRules: ObservableObject {
             usedDays.insert(dayKey)
 
             if let event = bySlot[slotKey] {
-                let currentDay = Self.key(event.start)
+                let currentDay = Self.key(event.start, in: rule.zone)
                 // Moved by hand, or already right: leave it.
                 guard currentDay == event.properties[Self.dayKey], currentDay != dayKey, day >= today else { continue }
                 var body = rule.draft(on: day, calendar: cal).body(comparedTo: nil)
@@ -244,8 +291,8 @@ final class SmartRules: ObservableObject {
         // Occurrences the rule no longer makes (its end moved earlier), if untouched.
         for event in existing where event.start >= today {
             guard let slot = event.properties[Self.slotKey], !slotKeys.contains(slot),
-                  let slotDay = Self.day(slot), slotDay >= cal.startOfDay(for: rule.start),
-                  Self.key(event.start) == event.properties[Self.dayKey]
+                  let slotDay = Self.day(slot), slotDay >= rule.startDay,
+                  Self.key(event.start, in: rule.zone) == event.properties[Self.dayKey]
             else { continue }
             try await api.delete(calendarID: rule.calendarID, eventID: event.id)
             changed = true
@@ -269,7 +316,7 @@ final class SmartRules: ObservableObject {
             guard let key = event.properties[Self.slotKey], let day = Self.day(key), day >= slotDay else { continue }
             try await api.delete(calendarID: rule.calendarID, eventID: event.id)
         }
-        if slotDay <= cal.startOfDay(for: rule.start) {
+        if slotDay <= rule.startDay {
             try await api.delete(calendarID: calendarID, eventID: id)
         } else {
             var ended = rule
@@ -293,18 +340,22 @@ final class SmartRules: ObservableObject {
     /// a Google series instead of making a rule.
     func editFuture(_ draft: EventDraft, occurrence: CalendarEvent) async throws -> EventDraft? {
         guard let id = occurrence.ruleID, let old = try await rule(id: id) else { return nil }
-        let slot = occurrence.ruleSlot.flatMap(Self.day) ?? cal.startOfDay(for: occurrence.start)
+        let slot = occurrence.ruleSlot.flatMap(Self.day) ?? old.draftDay(of: occurrence.start)
         try await endRule(id: id, before: slot)
 
         var start = draft
-        // The new rule begins at the slot, keeping the edited time of day and length.
-        let shift = cal.dayCount(from: draft.start, to: slot)
-        start.start = cal.date(byAdding: .day, value: shift, to: draft.start) ?? draft.start
-        start.end = cal.date(byAdding: .day, value: shift, to: draft.end) ?? draft.end
+        // The new rule begins at the slot, keeping the edited time of day and
+        // length, counted on the clock of the event's own zone.
+        var zoned = cal
+        if !draft.isAllDay { zoned.timeZone = draft.startZone }
+        let draftDay = draft.isAllDay ? cal.startOfDay(for: draft.start) : SmartRule.day(of: draft.start, zone: draft.startZone)
+        let shift = cal.dayCount(from: draftDay, to: slot)
+        start.start = zoned.date(byAdding: .day, value: shift, to: draft.start) ?? draft.start
+        start.end = zoned.date(byAdding: .day, value: shift, to: draft.end) ?? draft.end
 
         var recurrence = draft.recurrence ?? old.recurrence
         if recurrence == old.recurrence, case .afterCount(let n) = recurrence.end {
-            let before = old.recurrence.slots(start: old.start, through: cal.date(byAdding: .day, value: -1, to: slot) ?? slot, calendar: cal).count
+            let before = old.recurrence.slots(start: old.startDay, through: cal.date(byAdding: .day, value: -1, to: slot) ?? slot, calendar: cal).count
             recurrence.end = .afterCount(max(1, n - before))
         }
         guard recurrence.isAppGenerated else {

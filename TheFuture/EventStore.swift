@@ -181,17 +181,26 @@ final class EventStore: ObservableObject {
         let ruleChanged = draft.recurrence != originalDraft.recurrence && draft.recurrence != nil
         if ruleChanged { updated.recurrence = draft.recurrence }
 
-        if draft.isAllDay != originalDraft.isAllDay || draft.start != originalDraft.start || draft.end != originalDraft.end {
-            let dayShift = cal.dayCount(from: originalDraft.start, to: draft.start)
-            let seriesDay = cal.date(byAdding: .day, value: dayShift, to: cal.startOfDay(for: series.start)) ?? series.start
+        let zonesChanged = draft.startTimeZoneID != originalDraft.startTimeZoneID || draft.endTimeZoneID != originalDraft.endTimeZoneID
+        if draft.isAllDay != originalDraft.isAllDay || draft.start != originalDraft.start || draft.end != originalDraft.end || zonesChanged {
+            // Days and times are counted on the clock of the event's own zone.
+            var zoned = cal
+            if !draft.isAllDay { zoned.timeZone = draft.startZone }
+            var seriesZoned = cal
+            if !seriesDraft.isAllDay { seriesZoned.timeZone = seriesDraft.startZone }
+            let dayShift = zoned.dayCount(from: originalDraft.start, to: draft.start)
+            let seriesDayParts = seriesZoned.dateComponents([.year, .month, .day], from: series.start)
+            let seriesDay = zoned.date(byAdding: .day, value: dayShift, to: zoned.date(from: seriesDayParts) ?? series.start) ?? series.start
             updated.isAllDay = draft.isAllDay
+            updated.startTimeZoneID = draft.startTimeZoneID
+            updated.endTimeZoneID = draft.endTimeZoneID
             if draft.isAllDay {
                 updated.start = seriesDay
                 let days = cal.dayCount(from: draft.start, to: draft.end)
                 updated.end = cal.date(byAdding: .day, value: days, to: seriesDay) ?? seriesDay
             } else {
-                let time = cal.dateComponents([.hour, .minute], from: draft.start)
-                updated.start = cal.date(bySettingHour: time.hour ?? 9, minute: time.minute ?? 0, second: 0, of: seriesDay) ?? seriesDay
+                let time = zoned.dateComponents([.hour, .minute], from: draft.start)
+                updated.start = zoned.date(bySettingHour: time.hour ?? 9, minute: time.minute ?? 0, second: 0, of: seriesDay) ?? seriesDay
                 updated.end = updated.start.addingTimeInterval(draft.end.timeIntervalSince(draft.start))
             }
         }
