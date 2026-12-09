@@ -47,6 +47,12 @@ struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
     let canModify: Bool?
     /// Only on a series itself (not its occurrences): RRULE, EXDATE and RDATE lines.
     var recurrence: [String]? = nil
+    /// For an app-generated occurrence: its rule's event ID on the rules
+    /// calendar, and the day (yyyy-MM-dd) the rule produced before adjusting.
+    var ruleID: String? = nil
+    var ruleSlot: String? = nil
+
+    var isGenerated: Bool { ruleID != nil }
 
     var isRecurring: Bool { seriesID != nil }
 

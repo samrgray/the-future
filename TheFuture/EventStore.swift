@@ -27,6 +27,8 @@ final class EventStore: ObservableObject {
     }
 
     private let api: GoogleCalendarAPI
+    /// Series the app generates itself (see SmartRules).
+    let rules: SmartRules
     private let cal = Calendar.current
     private var calendarsByID: [String: GCalendar] = [:]
     private var palette: [String: EventColor] = [:]
@@ -44,6 +46,7 @@ final class EventStore: ObservableObject {
 
     init(api: GoogleCalendarAPI) {
         self.api = api
+        rules = SmartRules(api: api)
         hiddenCalendarIDs = Set(UserDefaults.standard.stringArray(forKey: Keys.hidden) ?? [])
         lastSynced = UserDefaults.standard.object(forKey: Keys.lastSynced) as? Date
         loadCache()

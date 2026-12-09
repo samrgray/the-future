@@ -161,6 +161,64 @@ struct GoogleCalendarAPI: Sendable {
         return ids
     }
 
+    // MARK: - App-generated series
+
+    /// The hidden calendar holding the app's own repeat rules, found by name.
+    /// Created, and hidden from calendar lists, when `create` is set.
+    func rulesCalendarID(named name: String, create: Bool) async throws -> String? {
+        var pageToken: String?
+        repeat {
+            var query = [URLQueryItem(name: "maxResults", value: "250"), URLQueryItem(name: "showHidden", value: "true")]
+            if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
+            let page: CalendarListPage = try await get("/users/me/calendarList", query: query)
+            if let match = page.items?.first(where: { $0.summary == name && $0.deleted != true && $0.accessRole == "owner" }) {
+                return match.id
+            }
+            pageToken = page.nextPageToken
+        } while pageToken != nil
+        guard create else { return nil }
+
+        let body = try JSONSerialization.data(withJSONObject: [
+            "summary": name,
+            "description": "Repeat rules for The Future app. Deleting this calendar deletes the rules, not the events they made.",
+            "timeZone": TimeZone.current.identifier,
+        ])
+        let created: CreatedCalendar = try await send("POST", "/calendars", body: body)
+        let hide = try JSONSerialization.data(withJSONObject: ["hidden": true, "selected": false])
+        _ = try? await data("PATCH", "/users/me/calendarList/" + Self.encode(created.id), query: [], body: hide)
+        return created.id
+    }
+
+    /// Events carrying a private extended property, such as `futureRuleID=abc`.
+    func taggedEvents(calendarID: String, property: String, from: Date? = nil) async throws -> [TaggedEvent] {
+        let iso = ISO8601DateFormatter()
+        let path = Self.eventsPath(calendarID)
+        var result: [TaggedEvent] = []
+        var pageToken: String?
+        repeat {
+            var query = [
+                URLQueryItem(name: "privateExtendedProperty", value: property),
+                URLQueryItem(name: "singleEvents", value: "true"),
+                URLQueryItem(name: "maxResults", value: "2500"),
+            ]
+            if let from { query.append(URLQueryItem(name: "timeMin", value: iso.string(from: from))) }
+            if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
+            let page: EventListPage = try await get(path, query: query)
+            for item in page.items ?? [] where item.status != "cancelled" {
+                guard let startValue = item.start, let start = Self.parse(startValue) else { continue }
+                result.append(TaggedEvent(
+                    id: item.id,
+                    start: start,
+                    isAllDay: startValue.date != nil,
+                    description: item.description,
+                    properties: item.extendedProperties?.privateProperties ?? [:]
+                ))
+            }
+            pageToken = page.nextPageToken
+        } while pageToken != nil
+        return result
+    }
+
     private static func require(_ event: CalendarEvent?) throws -> CalendarEvent {
         guard let event else { throw APIError.http(0, "Google returned an event the app couldn’t read.") }
         return event
@@ -277,7 +335,9 @@ struct GoogleCalendarAPI: Sendable {
             seriesID: e.recurringEventId,
             // Google marks the organizer with self: true when it’s the calendar this copy is on.
             canModify: e.organizer == nil || e.organizer?.isSelf == true || e.guestsCanModify == true,
-            recurrence: e.recurrence
+            recurrence: e.recurrence,
+            ruleID: e.extendedProperties?.privateProperties?[SmartRules.ruleKey],
+            ruleSlot: e.extendedProperties?.privateProperties?[SmartRules.slotKey]
         )
     }
 }
@@ -300,6 +360,19 @@ private struct CalendarListItem: Decodable {
     let hidden: Bool?
     let deleted: Bool?
     let accessRole: String?
+}
+
+private struct CreatedCalendar: Decodable {
+    let id: String
+}
+
+/// An event found by its app tag, with just what the rule engine needs.
+struct TaggedEvent: Sendable {
+    let id: String
+    let start: Date
+    let isAllDay: Bool
+    let description: String?
+    let properties: [String: String]
 }
 
 private struct ColorsResponse: Decodable {
@@ -327,7 +400,16 @@ private struct APIEvent: Decodable {
     let conferenceData: APIConference?
     let recurringEventId: String?
     let recurrence: [String]?
+    let extendedProperties: APIExtendedProperties?
     let guestsCanModify: Bool?
+}
+
+private struct APIExtendedProperties: Decodable {
+    let privateProperties: [String: String]?
+
+    enum CodingKeys: String, CodingKey {
+        case privateProperties = "private"
+    }
 }
 
 private struct APIDate: Decodable {

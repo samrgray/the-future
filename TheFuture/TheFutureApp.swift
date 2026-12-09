@@ -26,15 +26,26 @@ struct TheFutureApp: App {
             .task(id: auth.isSignedIn) {
                 if auth.isSignedIn {
                     await store.start()
+                    await syncRules()
                 } else {
                     store.clear()
                 }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active, auth.isSignedIn {
-                    Task { await store.refresh(force: false) }
+                    Task {
+                        await store.refresh(force: false)
+                        await syncRules()
+                    }
                 }
             }
+        }
+    }
+
+    /// Extends and adjusts app-generated series, then shows any changes.
+    private func syncRules() async {
+        if await store.rules.syncAll() {
+            await store.refresh(force: true)
         }
     }
 }

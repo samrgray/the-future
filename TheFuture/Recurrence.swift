@@ -2,8 +2,8 @@ import Foundation
 
 /// Which weekdays of a month: “the first and third Monday”, “the last
 /// weekday”. Positions are 1…5 or -1 for the last.
-struct WeekdayPattern: Equatable {
-    enum Days: Equatable {
+struct WeekdayPattern: Equatable, Codable {
+    enum Days: Equatable, Codable {
         /// 1 = Sunday … 7 = Saturday.
         case specific(Set<Int>)
         /// Any day, Monday to Friday, or Saturday and Sunday.
@@ -138,8 +138,8 @@ struct WeekdayPattern: Equatable {
 /// How an event repeats, written to Google as an RFC 5545 RRULE.
 /// Empty sets (weekdays, monthDays, months) mean “the start date's”, so
 /// moving the start moves a simple pattern with it.
-struct Recurrence: Equatable {
-    enum Frequency: String, CaseIterable, Identifiable {
+struct Recurrence: Equatable, Codable {
+    enum Frequency: String, CaseIterable, Identifiable, Codable {
         case daily = "DAILY", weekly = "WEEKLY", monthly = "MONTHLY", yearly = "YEARLY"
         var id: String { rawValue }
 
@@ -153,7 +153,7 @@ struct Recurrence: Equatable {
         }
     }
 
-    enum End: Equatable {
+    enum End: Equatable, Codable {
         case never
         /// Last day an occurrence may fall on.
         case onDate(Date)
@@ -175,6 +175,19 @@ struct Recurrence: Equatable {
     /// Yearly allows specific days only.
     var pattern: WeekdayPattern? = nil
     var end: End = .never
+
+    // Beyond RFC 5545. Any of these makes the series app-generated: the app
+    // works out the dates and creates them in Google as single events.
+
+    /// RFC 7529's SKIP, for dates that don't exist (the 31st in April, Feb 29).
+    var missingDay: MissingDay = .omit
+    /// What to do when a date falls on a day off.
+    var adjustment: DayAdjustment = .none
+    var daysOff = DaysOff()
+    /// How far ahead app-generated events are created.
+    var horizonMonths = 24
+
+    var isAppGenerated: Bool { missingDay != .omit || adjustment != .none }
 
     static let weekdayCodes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
     static let workWeek: Set<Int> = [2, 3, 4, 5, 6]
@@ -212,6 +225,8 @@ struct Recurrence: Equatable {
     var preset: Preset? {
         var bare = self
         bare.end = .never
+        bare.daysOff = DaysOff()
+        bare.horizonMonths = 24
         return Preset.allCases.first { $0.recurrence == bare }
     }
 
@@ -457,6 +472,11 @@ extension Recurrence {
 
     /// For example “Every 2 weeks on Monday and Wednesday”.
     func summary(start: Date, calendar cal: Calendar = .current) -> String {
+        let base = baseSummary(start: start, calendar: cal)
+        return adjustment == .none ? base : base + ", or the " + adjustment.phrase
+    }
+
+    private func baseSummary(start: Date, calendar cal: Calendar) -> String {
         if let preset { return preset.title }
         var text = interval == 1
             ? "Every \(frequency.unit(plural: false))"
@@ -530,6 +550,193 @@ extension Recurrence {
         case .never: "Never"
         case .onDate(let day): day.formatted(date: .abbreviated, time: .omitted)
         case .afterCount(let n): n == 1 ? "After 1 time" : "After \(n) times"
+        }
+    }
+}
+
+// MARK: - App-generated series
+
+/// RFC 7529 SKIP: what happens to a date that doesn't exist in a month.
+enum MissingDay: String, Codable, CaseIterable, Identifiable {
+    /// Leave that month out (RFC 5545's behavior, and Google's).
+    case omit
+    /// Use the month's last day.
+    case backward
+    /// Use the first day of the next month.
+    case forward
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .omit: "Skip That Month"
+        case .backward: "Use the Last Day"
+        case .forward: "Use the Next Month’s 1st"
+        }
+    }
+}
+
+/// Business-day conventions, as used in finance.
+enum DayAdjustment: String, Codable, CaseIterable, Identifiable {
+    case none, preceding, following, modifiedFollowing, modifiedPreceding, nearest
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .none: "Don’t Move"
+        case .preceding: "Previous Business Day"
+        case .following: "Next Business Day"
+        case .modifiedFollowing: "Modified Following"
+        case .modifiedPreceding: "Modified Preceding"
+        case .nearest: "Nearest Business Day"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .none: "Events stay on days off."
+        case .preceding: "A day off moves to the business day before."
+        case .following: "A day off moves to the business day after."
+        case .modifiedFollowing: "A day off moves to the business day after, unless that’s next month; then to the one before."
+        case .modifiedPreceding: "A day off moves to the business day before, unless that’s last month; then to the one after."
+        case .nearest: "A day off moves to the closest business day; on a tie, the earlier one."
+        }
+    }
+
+    /// For summaries: “moved to the previous business day”.
+    var phrase: String {
+        switch self {
+        case .none: ""
+        case .preceding: "previous business day"
+        case .following: "next business day"
+        case .modifiedFollowing: "next business day in the month"
+        case .modifiedPreceding: "previous business day in the month"
+        case .nearest: "nearest business day"
+        }
+    }
+}
+
+/// Which days count as days off for adjustments.
+struct DaysOff: Codable, Equatable {
+    /// 1 = Sunday … 7 = Saturday.
+    var weekdays: Set<Int> = [1, 7]
+    /// A day with any event on one of these calendars is a holiday.
+    var holidayCalendarIDs: [String] = []
+}
+
+extension Recurrence {
+    /// The days the rule produces in [start's day, through], before any
+    /// day-off adjustment, honoring the interval, end and missing-day setting.
+    func slots(start: Date, through: Date, calendar cal: Calendar = .current) -> [Date] {
+        let first = cal.startOfDay(for: start)
+        let last = cal.startOfDay(for: through)
+        var untilDay: Date?
+        var limit = Int.max
+        switch end {
+        case .never: break
+        case .onDate(let day): untilDay = cal.startOfDay(for: day)
+        case .afterCount(let n): limit = n
+        }
+
+        var result: [Date] = []
+        var seen: Set<Date> = []
+        var period = 0
+        // Enough periods to pass `through`, with a hard stop.
+        while period < 5000 {
+            let step = period * interval
+            period += 1
+            guard let candidates = candidates(periodOffset: step, start: first, calendar: cal) else { break }
+            for day in candidates.sorted() where day >= first && !seen.contains(day) {
+                if let untilDay, day > untilDay { return result }
+                if day > last || result.count >= limit { return result }
+                seen.insert(day)
+                result.append(day)
+            }
+        }
+        return result
+    }
+
+    /// The days in one period (`offset` days, weeks, months or years after
+    /// the start's), or nil once periods can't be computed.
+    private func candidates(periodOffset offset: Int, start: Date, calendar cal: Calendar) -> [Date]? {
+        switch frequency {
+        case .daily:
+            return cal.date(byAdding: .day, value: offset, to: start).map { [$0] }
+        case .weekly:
+            guard let week = cal.date(byAdding: .weekOfYear, value: offset, to: cal.weekStart(for: start)) else { return nil }
+            let days = weekdays.isEmpty ? [cal.component(.weekday, from: start)] : weekdays
+            return (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: week) }
+                .filter { days.contains(cal.component(.weekday, from: $0)) }
+        case .monthly:
+            guard let startMonth = cal.date(from: cal.dateComponents([.year, .month], from: start)),
+                  let month = cal.date(byAdding: .month, value: offset, to: startMonth) else { return nil }
+            if let pattern { return daysOfMonth(month, calendar: cal).filter { pattern.matches($0, calendar: cal) } }
+            let days = monthDays.isEmpty ? [cal.component(.day, from: start)] : monthDays
+            return days.compactMap { resolve(day: $0, in: month, calendar: cal) }
+        case .yearly:
+            let year = cal.component(.year, from: start) + offset
+            let chosen = months.isEmpty ? [cal.component(.month, from: start)] : months
+            return chosen.flatMap { m -> [Date] in
+                guard let month = cal.date(from: DateComponents(year: year, month: m, day: 1)) else { return [] }
+                if let pattern { return daysOfMonth(month, calendar: cal).filter { pattern.matches($0, calendar: cal) } }
+                return resolve(day: cal.component(.day, from: start), in: month, calendar: cal).map { [$0] } ?? []
+            }
+        }
+    }
+
+    private func daysOfMonth(_ month: Date, calendar cal: Calendar) -> [Date] {
+        let length = cal.range(of: .day, in: .month, for: month)?.count ?? 30
+        return (0..<length).compactMap { cal.date(byAdding: .day, value: $0, to: month) }
+    }
+
+    /// Day `day` of `month` (negative counts back from the end), applying the
+    /// missing-day setting when the month is too short.
+    private func resolve(day: Int, in month: Date, calendar cal: Calendar) -> Date? {
+        let length = cal.range(of: .day, in: .month, for: month)?.count ?? 30
+        let number = day > 0 ? day : length + day + 1
+        if (1...length).contains(number) {
+            return cal.date(byAdding: .day, value: number - 1, to: month)
+        }
+        switch missingDay {
+        case .omit: return nil
+        case .backward: return cal.date(byAdding: .day, value: length - 1, to: month)
+        case .forward: return cal.date(byAdding: .month, value: 1, to: month)
+        }
+    }
+
+    /// Moves `day` off a day off, per the adjustment.
+    func adjust(_ day: Date, isOff: (Date) -> Bool, calendar cal: Calendar = .current) -> Date {
+        guard adjustment != .none, isOff(day) else { return day }
+        func search(_ direction: Int) -> Date? {
+            var d = day
+            for _ in 0..<60 {
+                guard let next = cal.date(byAdding: .day, value: direction, to: d) else { return nil }
+                d = next
+                if !isOff(d) { return d }
+            }
+            return nil
+        }
+        let month = cal.component(.month, from: day)
+        switch adjustment {
+        case .none:
+            return day
+        case .preceding:
+            return search(-1) ?? day
+        case .following:
+            return search(1) ?? day
+        case .modifiedFollowing:
+            if let d = search(1), cal.component(.month, from: d) == month { return d }
+            return search(-1) ?? day
+        case .modifiedPreceding:
+            if let d = search(-1), cal.component(.month, from: d) == month { return d }
+            return search(1) ?? day
+        case .nearest:
+            for k in 1..<60 {
+                if let d = cal.date(byAdding: .day, value: -k, to: day), !isOff(d) { return d }
+                if let d = cal.date(byAdding: .day, value: k, to: day), !isOff(d) { return d }
+            }
+            return day
         }
     }
 }

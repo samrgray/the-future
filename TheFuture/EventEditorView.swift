@@ -44,12 +44,21 @@ struct EventEditorView: View {
     }
 
     private var isEditing: Bool { event != nil }
+    /// A Google series occurrence.
     private var isRecurring: Bool { event?.isRecurring == true }
+    /// An occurrence the app generated from its own rule.
+    private var isGenerated: Bool { event?.isGenerated == true }
+    private var isSeries: Bool { isRecurring || isGenerated }
+    /// Switching a Google series to a rule only the app can run, or back.
+    private var changesKindOfSeries: Bool {
+        guard isSeries, repeatChanged else { return false }
+        return (draft.recurrence?.isAppGenerated ?? false) != isGenerated
+    }
     private var hasChanges: Bool { originalDraft.map { $0 != draft } ?? true }
     private var calendarChanged: Bool { event.map { $0.calendarID != draft.calendarID } ?? false }
     private var repeatChanged: Bool { originalDraft.map { $0.recurrence != draft.recurrence } ?? false }
     /// Changes that can only apply to a whole series.
-    private var seriesOnlyChange: Bool { calendarChanged || isRecurring && repeatChanged }
+    private var seriesOnlyChange: Bool { calendarChanged || isSeries && repeatChanged }
 
     var body: some View {
         NavigationStack {
@@ -80,13 +89,13 @@ struct EventEditorView: View {
                 }
 
                 Section {
-                    if isRecurring && !seriesLoaded {
+                    if isSeries && !seriesLoaded {
                         LabeledContent("Repeat") { ProgressView() }
                     } else if draft.recurrenceUnreadable || seriesLoadFailed {
                         LabeledContent("Repeat", value: seriesLoadFailed ? "Couldn’t load" : "Custom")
                     } else {
                         NavigationLink {
-                            RepeatOptionsView(recurrence: $draft.recurrence, start: draft.start, allowsNever: !isRecurring)
+                            RepeatOptionsView(recurrence: $draft.recurrence, start: draft.start, allowsNever: !isSeries)
                         } label: {
                             LabeledContent("Repeat", value: draft.recurrence?.summary(start: draft.start) ?? "Never")
                         }
@@ -99,9 +108,13 @@ struct EventEditorView: View {
                         Text("Couldn’t load how this series repeats. Other changes still save.")
                     } else if draft.recurrenceUnreadable {
                         Text("This series repeats in a way the app can’t edit yet. Change it in Google Calendar.")
-                    } else if isRecurring && seriesLoaded {
-                        Text("A new repeat applies from this event on, or to the whole series.")
-                    } else if !isRecurring, let first = draft.firstOccurrenceIfMoved {
+                    } else if isSeries && seriesLoaded {
+                        Text(isGenerated
+                             ? "The app makes these dates as single events in Google. A new repeat applies from this event on."
+                             : "A new repeat applies from this event on, or to the whole series.")
+                    } else if draft.recurrence?.isAppGenerated == true {
+                        Text("The app will make these dates as single events in Google and keep them up to date.")
+                    } else if !isSeries, let first = draft.firstOccurrenceIfMoved {
                         Text("Starts \(first.formatted(.dateTime.weekday(.wide).month(.wide).day())), the first day that fits.")
                     }
                 }
@@ -151,7 +164,7 @@ struct EventEditorView: View {
                         ProgressView()
                     } else {
                         Button(isEditing ? "Save" : "Add") {
-                            if isRecurring {
+                            if isSeries {
                                 choosingSaveScope = true
                             } else {
                                 Task { await save(.thisEvent) }
@@ -162,11 +175,11 @@ struct EventEditorView: View {
                 }
             }
             .confirmationDialog(
-                isRecurring ? "This is a repeating event." : "Delete this event?",
+                isSeries ? "This is a repeating event." : "Delete this event?",
                 isPresented: $confirmingDelete,
                 titleVisibility: .visible
             ) {
-                if isRecurring {
+                if isSeries {
                     Button("Delete This Event Only", role: .destructive) {
                         Task { await delete(.thisEvent) }
                     }
@@ -197,8 +210,12 @@ struct EventEditorView: View {
                 Button("Save for Future Events") {
                     Task { await save(.future) }
                 }
-                Button("Save for All Events") {
-                    Task { await save(.all) }
+                // An app-generated series only changes from here on, since past
+                // dates aren't made again; so does switching kinds of series.
+                if !isGenerated && !changesKindOfSeries {
+                    Button("Save for All Events") {
+                        Task { await save(.all) }
+                    }
                 }
             } message: {
                 Text(calendarChanged
@@ -230,7 +247,10 @@ struct EventEditorView: View {
         saving = true
         defer { saving = false }
         do {
-            if scope == .all, let event, let originalDraft {
+            if try await saveAppGenerated(scope) {
+                await store.refresh(force: true)
+                onSaved(nil)
+            } else if scope == .all, let event, let originalDraft {
                 onSaved(try await store.saveSeries(draft, occurrence: event, originalDraft: originalDraft))
             } else if scope == .future, let event, let originalDraft {
                 onSaved(try await store.saveFollowing(draft, occurrence: event, originalDraft: originalDraft))
@@ -249,10 +269,52 @@ struct EventEditorView: View {
         }
     }
 
+    /// Saves anything involving a series the app generates. Returns false
+    /// when the save is an ordinary Google one.
+    private func saveAppGenerated(_ scope: Scope) async throws -> Bool {
+        let wantsRule = draft.recurrence?.isAppGenerated == true
+        guard let event else {
+            // A new event.
+            guard wantsRule, let recurrence = draft.recurrence else { return false }
+            try await store.rules.create(draft, recurrence: recurrence)
+            return true
+        }
+        if event.isGenerated {
+            guard scope != .thisEvent else { return false }
+            if let googleSeries = try await store.rules.editFuture(draft, occurrence: event) {
+                _ = try await store.save(googleSeries, original: nil, originalDraft: nil)
+            }
+            return true
+        }
+        guard wantsRule, repeatChanged, let recurrence = draft.recurrence else { return false }
+        // A one-off or a Google series becoming app-generated, from this event on.
+        if event.isRecurring {
+            try await store.deleteFollowing(event)
+        } else {
+            try await store.delete(event)
+        }
+        try await store.rules.create(draft, recurrence: recurrence)
+        return true
+    }
+
     /// Occurrences don't carry the series' rule, so fetch it to show and edit.
     private func loadSeries() async {
-        guard let event, event.isRecurring, !seriesLoaded else { return }
+        guard let event, event.isGenerated || event.isRecurring, !seriesLoaded else { return }
         defer { seriesLoaded = true }
+        if let ruleID = event.ruleID {
+            do {
+                guard let rule = try await store.rules.rule(id: ruleID) else {
+                    seriesLoadFailed = true
+                    return
+                }
+                draft.recurrence = rule.recurrence
+                originalDraft?.recurrence = rule.recurrence
+                seriesStart = rule.start
+            } catch {
+                seriesLoadFailed = true
+            }
+            return
+        }
         do {
             guard let series = try await store.series(of: event) else { return }
             let seriesDraft = EventDraft(event: series)
@@ -274,10 +336,20 @@ struct EventEditorView: View {
         saving = true
         defer { saving = false }
         do {
-            switch scope {
-            case .all: try await store.deleteSeries(of: event)
-            case .future: try await store.deleteFollowing(event)
-            case .thisEvent: try await store.delete(event)
+            if let ruleID = event.ruleID, scope != .thisEvent {
+                if scope == .all {
+                    try await store.rules.deleteRule(id: ruleID)
+                } else {
+                    let slot = event.ruleSlot.flatMap(SmartRules.day) ?? event.start
+                    try await store.rules.endRule(id: ruleID, before: slot)
+                }
+                await store.refresh(force: true)
+            } else {
+                switch scope {
+                case .all: try await store.deleteSeries(of: event)
+                case .future: try await store.deleteFollowing(event)
+                case .thisEvent: try await store.delete(event)
+                }
             }
             onDeleted()
             dismiss()

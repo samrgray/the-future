@@ -66,6 +66,8 @@ struct CustomRepeatView: View {
     @Binding var recurrence: Recurrence?
     let start: Date
 
+    @EnvironmentObject private var store: EventStore
+
     private var cal: Calendar { Calendar.current }
 
     private var rule: Binding<Recurrence> {
@@ -88,6 +90,7 @@ struct CustomRepeatView: View {
                         r.monthDays = []
                         r.months = []
                         r.pattern = nil
+                        r.missingDay = .omit
                         rule.wrappedValue = r
                     }
                 )) {
@@ -116,6 +119,8 @@ struct CustomRepeatView: View {
             case .daily:
                 EmptyView()
             }
+
+            adjustmentSections
         }
         .navigationTitle("Custom")
         .navigationBarTitleDisplayMode(.inline)
@@ -186,7 +191,7 @@ struct CustomRepeatView: View {
                 }
                 .padding(.vertical, 4)
             } footer: {
-                if selectedMonthDays.contains(where: { $0 > 28 }) {
+                if selectedMonthDays.contains(where: { $0 > 28 }) && rule.wrappedValue.missingDay == .omit {
                     Text("Months without a chosen day skip it.")
                 }
             }
@@ -233,6 +238,68 @@ struct CustomRepeatView: View {
         }
         if rule.wrappedValue.pattern != nil {
             WeekdayPatternSections(pattern: pattern, allowsGroups: selectedMonths.count == 1)
+        }
+    }
+
+    // MARK: - Beyond Google's rules
+
+    @ViewBuilder
+    private var adjustmentSections: some View {
+        Section {
+            Picker("If on a Day Off", selection: rule.adjustment) {
+                ForEach(DayAdjustment.allCases) { Text($0.title).tag($0) }
+            }
+            if rule.wrappedValue.adjustment != .none {
+                Toggle("Weekends", isOn: Binding(
+                    get: { !rule.wrappedValue.daysOff.weekdays.isEmpty },
+                    set: { rule.wrappedValue.daysOff.weekdays = $0 ? [1, 7] : [] }
+                ))
+                Picker("Holidays", selection: Binding<String?>(
+                    get: { rule.wrappedValue.daysOff.holidayCalendarIDs.first },
+                    set: { rule.wrappedValue.daysOff.holidayCalendarIDs = $0.map { [$0] } ?? [] }
+                )) {
+                    Text("None").tag(String?.none)
+                    ForEach(store.calendars) { calendar in
+                        Text(calendar.name).tag(Optional(calendar.id))
+                    }
+                }
+            }
+        } header: {
+            Text("Days Off")
+        } footer: {
+            Text(rule.wrappedValue.adjustment == .none
+                 ? "Move dates that fall on weekends or holidays."
+                 : rule.wrappedValue.adjustment.explanation + " A holiday is any day with an event on the holiday calendar.")
+        }
+
+        if showsMissingDay {
+            Section {
+                Picker("If the Date Doesn’t Exist", selection: rule.missingDay) {
+                    ForEach(MissingDay.allCases) { Text($0.title).tag($0) }
+                }
+            } footer: {
+                Text("For dates some months don’t have, like the 31st in April or February 29.")
+            }
+        }
+
+        if rule.wrappedValue.isAppGenerated {
+            Section {
+                Stepper(value: rule.horizonMonths, in: 3...120, step: 3) {
+                    Text("Create \(rule.wrappedValue.horizonMonths) months ahead")
+                }
+            } footer: {
+                Text("Google Calendar can’t express this, so the app creates each date as a single event and keeps them up to date whenever it opens. Change the series in this app; a change in Google affects one date.")
+            }
+        }
+    }
+
+    private var showsMissingDay: Bool {
+        let r = rule.wrappedValue
+        guard r.pattern == nil else { return false }
+        switch r.frequency {
+        case .monthly: return selectedMonthDays.contains { $0 > 28 }
+        case .yearly: return cal.component(.day, from: start) > 28
+        case .daily, .weekly: return false
         }
     }
 
