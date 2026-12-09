@@ -121,7 +121,7 @@ struct EventEditorView: View {
                         NavigationLink {
                             TimeZoneOptionsView(draft: $draft)
                         } label: {
-                            LabeledContent("Time zone", value: TimeZoneNames.summary(start: draft.startZone, end: draft.endZone, at: draft.start))
+                            LabeledContent("Time zone", value: draft.isFloating ? "Floating" : TimeZoneNames.summary(start: draft.startZone, end: draft.endZone, at: draft.start))
                         }
                     }
                 }

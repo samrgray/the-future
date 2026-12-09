@@ -24,6 +24,8 @@ struct SmartRule: Codable, Equatable {
     /// (rules saved before time zones) means this device's zone.
     var startTimeZone: String?
     var endTimeZone: String?
+    /// Floating time: occurrences keep their clock time on the iPhone's zone.
+    var isFloating: Bool?
 
     /// The first slot's date: the start's day on the rule's own clock, as a
     /// day on this device's calendar, which slots are counted in.
@@ -39,7 +41,7 @@ struct SmartRule: Codable, Equatable {
 
     /// The zone whose clock sets each occurrence's day and time.
     var zone: TimeZone {
-        guard !isAllDay, let startTimeZone, let zone = TimeZone(identifier: startTimeZone) else { return .current }
+        guard !isAllDay, isFloating != true, let startTimeZone, let zone = TimeZone(identifier: startTimeZone) else { return .current }
         return zone
     }
 
@@ -57,6 +59,7 @@ struct SmartRule: Codable, Equatable {
         if !draft.isAllDay {
             startTimeZone = draft.startTimeZoneID
             endTimeZone = draft.endTimeZoneID
+            isFloating = draft.isFloating ? true : nil
         }
     }
 
@@ -86,6 +89,10 @@ struct SmartRule: Codable, Equatable {
         if !isAllDay {
             draft.startTimeZoneID = zone.identifier
             draft.endTimeZoneID = endTimeZone.flatMap { TimeZone(identifier: $0)?.identifier } ?? zone.identifier
+            if isFloating == true {
+                draft.endTimeZoneID = zone.identifier
+                draft.isFloating = true
+            }
         }
         return draft
     }
@@ -282,7 +289,7 @@ final class SmartRules: ObservableObject {
                 changed = true
             } else if day >= today, rule.generatedThrough.map({ slot > $0 }) ?? true {
                 var body = rule.draft(on: day, calendar: cal).body(comparedTo: nil)
-                body["extendedProperties"] = ["private": [Self.ruleKey: id, Self.slotKey: slotKey, Self.dayKey: dayKey]]
+                EventDraft.addPrivateProperties([Self.ruleKey: id, Self.slotKey: slotKey, Self.dayKey: dayKey], to: &body)
                 _ = try await api.insert(calendarID: rule.calendarID,
                                          body: JSONSerialization.data(withJSONObject: body), palette: [:])
                 changed = true

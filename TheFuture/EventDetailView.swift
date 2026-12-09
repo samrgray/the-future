@@ -45,6 +45,11 @@ struct EventDetailView: View {
                     DetailRow(icon: "clock") {
                         Text(EventFormat.when(event))
                     }
+                    if event.isFloating {
+                        DetailRow(icon: "globe") {
+                            Text("Floating time zone")
+                        }
+                    }
                     if let zones = event.foreignTimeZones {
                         DetailRow(icon: "globe") {
                             Text(EventFormat.inOwnZones(event, start: zones.start, end: zones.end))

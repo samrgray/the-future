@@ -206,7 +206,9 @@ struct GoogleCalendarAPI: Sendable {
             if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
             let page: EventListPage = try await get(path, query: query)
             for item in page.items ?? [] where item.status != "cancelled" {
-                guard let startValue = item.start, let start = Self.parse(startValue) else { continue }
+                let floating = item.extendedProperties?.privateProperties?[EventDraft.floatingKey] == "1"
+                guard let startValue = item.start,
+                      let start = floating ? Self.parseFloating(startValue) : Self.parse(startValue) else { continue }
                 result.append(TaggedEvent(
                     id: item.id,
                     start: start,
@@ -299,10 +301,24 @@ struct GoogleCalendarAPI: Sendable {
         return fractional.date(from: stamp)
     }
 
+    /// A floating time: the clock time Google has, ignoring its offset, on
+    /// this iPhone's clock.
+    private static func parseFloating(_ value: APIDate) -> Date? {
+        guard let stamp = value.dateTime, stamp.count >= 19 else { return parse(value) }
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .current
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return f.date(from: String(stamp.prefix(19))) ?? parse(value)
+    }
+
     private static func makeEvent(_ e: APIEvent, calendarID: String, palette: [String: EventColor]) -> CalendarEvent? {
+        let floating = e.extendedProperties?.privateProperties?[EventDraft.floatingKey] == "1"
+        let read: (APIDate) -> Date? = floating ? parseFloating : parse
         guard e.status != "cancelled",
               let startValue = e.start, let endValue = e.end,
-              let start = parse(startValue), let end = parse(endValue)
+              let start = read(startValue), let end = read(endValue)
         else { return nil }
 
         let attendees = (e.attendees ?? [])
@@ -346,6 +362,7 @@ struct GoogleCalendarAPI: Sendable {
             ruleSlot: e.extendedProperties?.privateProperties?[SmartRules.slotKey],
             startTimeZone: startValue.date == nil ? startValue.timeZone : nil,
             endTimeZone: endValue.date == nil ? endValue.timeZone : nil,
+            floatingFlag: floating && startValue.date == nil ? true : nil,
             guestsCanInviteOthers: e.guestsCanInviteOthers ?? true,
             guestsCanSeeOtherGuests: e.guestsCanSeeOtherGuests ?? true,
             guestsCanModify: e.guestsCanModify ?? false

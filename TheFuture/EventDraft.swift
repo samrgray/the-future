@@ -25,6 +25,22 @@ struct EventDraft: Equatable {
     var startZone: TimeZone { TimeZone(identifier: startTimeZoneID) ?? .current }
     var endZone: TimeZone { TimeZone(identifier: endTimeZoneID) ?? .current }
     var hasSeparateTimeZones: Bool { startTimeZoneID != endTimeZoneID }
+    /// Floating time: keeps its clock time in any zone (see CalendarEvent).
+    /// Times are on this iPhone's clock while editing.
+    var isFloating = false
+
+    /// The private extended property that marks a floating event in Google.
+    static let floatingKey = "futureFloating"
+
+    /// Adds `properties` to a body's private extended properties, keeping any
+    /// already there, such as the floating mark.
+    static func addPrivateProperties(_ properties: [String: String], to body: inout [String: Any]) {
+        var extended = body["extendedProperties"] as? [String: Any] ?? [:]
+        var privateProperties = extended["private"] as? [String: String] ?? [:]
+        privateProperties.merge(properties) { _, new in new }
+        extended["private"] = privateProperties
+        body["extendedProperties"] = extended
+    }
     /// Guests' email addresses, without the calendar owner or rooms.
     /// The full guest list is merged in when saving (see EventStore.attendeesBody).
     var guests: [String] = []
@@ -76,10 +92,15 @@ struct EventDraft: Equatable {
         calendarID = event.calendarID
         location = event.location ?? ""
         notes = Self.plainText(event.notes ?? "")
-        if let zone = event.startTimeZone, TimeZone(identifier: zone) != nil {
+        isFloating = event.isFloating && !event.isAllDay
+        if isFloating {
+            // Already read on this iPhone's clock.
+        } else if let zone = event.startTimeZone, TimeZone(identifier: zone) != nil {
             startTimeZoneID = zone
         }
-        if let zone = event.endTimeZone, TimeZone(identifier: zone) != nil {
+        if isFloating {
+            endTimeZoneID = startTimeZoneID
+        } else if let zone = event.endTimeZone, TimeZone(identifier: zone) != nil {
             endTimeZoneID = zone
         } else {
             endTimeZoneID = startTimeZoneID
@@ -146,6 +167,17 @@ struct EventDraft: Equatable {
         endTimeZoneID = zone.identifier
     }
 
+    /// Turns floating time on or off. Either way the times keep what the
+    /// editor shows: on, they move to this iPhone's clock; off, they stay in
+    /// this iPhone's zone.
+    mutating func setFloating(_ floating: Bool) {
+        if floating {
+            setStartTimeZone(.current, movingEnd: false)
+            setEndTimeZone(.current)
+        }
+        isFloating = floating
+    }
+
     /// The moment `zone`'s clock shows what `old`'s clock showed at `date`.
     static func sameClockTime(_ date: Date, from old: TimeZone, to zone: TimeZone) -> Date {
         var from = Calendar(identifier: .gregorian)
@@ -174,7 +206,8 @@ struct EventDraft: Equatable {
         // A repeating timed event needs a time zone on its start, so send the
         // times with a new rule in case the event was saved without one.
         if !patching || sendRule || isAllDay != original?.isAllDay || start != original?.start || end != original?.end
-            || startTimeZoneID != original?.startTimeZoneID || endTimeZoneID != original?.endTimeZoneID {
+            || startTimeZoneID != original?.startTimeZoneID || endTimeZoneID != original?.endTimeZoneID
+            || isFloating != original?.isFloating {
             let cal = Self.cal
             let exclusiveEnd = isAllDay
                 ? (cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: end)) ?? end)
@@ -189,6 +222,11 @@ struct EventDraft: Equatable {
         if !patching || guestsCanModify != original?.guestsCanModify { body["guestsCanModify"] = guestsCanModify }
         if !patching || guestsCanInviteOthers != original?.guestsCanInviteOthers { body["guestsCanInviteOthers"] = guestsCanInviteOthers }
         if !patching || guestsCanSeeOtherGuests != original?.guestsCanSeeOtherGuests { body["guestsCanSeeOtherGuests"] = guestsCanSeeOtherGuests }
+
+        // Google can't float a time, so the app marks it and reads it as local.
+        if patching ? isFloating != original?.isFloating : isFloating && !isAllDay {
+            body["extendedProperties"] = ["private": [Self.floatingKey: isFloating && !isAllDay ? "1" : "0"]]
+        }
 
         if sendRule, let recurrence {
             body["recurrence"] = [recurrence.rule(start: start, isAllDay: isAllDay, calendar: Self.cal)] + recurrenceExtras

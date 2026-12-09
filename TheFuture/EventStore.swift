@@ -197,6 +197,7 @@ final class EventStore: ObservableObject {
         if ruleChanged { updated.recurrence = draft.recurrence }
 
         let zonesChanged = draft.startTimeZoneID != originalDraft.startTimeZoneID || draft.endTimeZoneID != originalDraft.endTimeZoneID
+            || draft.isFloating != originalDraft.isFloating
         if draft.isAllDay != originalDraft.isAllDay || draft.start != originalDraft.start || draft.end != originalDraft.end || zonesChanged {
             // Days and times are counted on the clock of the event's own zone.
             var zoned = cal
@@ -209,6 +210,7 @@ final class EventStore: ObservableObject {
             updated.isAllDay = draft.isAllDay
             updated.startTimeZoneID = draft.startTimeZoneID
             updated.endTimeZoneID = draft.endTimeZoneID
+            updated.isFloating = draft.isFloating
             if draft.isAllDay {
                 updated.start = seriesDay
                 let days = cal.dayCount(from: draft.start, to: draft.end)
@@ -337,7 +339,12 @@ final class EventStore: ObservableObject {
                     "originalStartTime", "creator", "organizer", "hangoutLink", "conferenceData", "kind", "status"] {
             source.raw[key] = nil
         }
-        for (key, value) in newDraft.body(comparedTo: nil) {
+        var newBody = newDraft.body(comparedTo: nil)
+        // Keep the series' own extended properties, adding the floating mark.
+        if let marks = (newBody.removeValue(forKey: "extendedProperties") as? [String: Any])?["private"] as? [String: String] {
+            EventDraft.addPrivateProperties(marks, to: &source.raw)
+        }
+        for (key, value) in newBody {
             source.raw[key] = value
         }
         source.raw["location"] = newDraft.location

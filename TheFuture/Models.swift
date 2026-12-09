@@ -55,6 +55,12 @@ struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
     /// "Europe/London". Nil when the event uses its calendar's zone.
     var startTimeZone: String? = nil
     var endTimeZone: String? = nil
+    /// Floating time: the event keeps its clock time in whatever zone the
+    /// iPhone is in, like Apple Calendar's Floating. Google has no such
+    /// thing, so the app marks it (futureFloating=1) and reads the times as local.
+    var floatingFlag: Bool? = nil
+
+    var isFloating: Bool { floatingFlag == true }
     /// Guest permissions, as Google has them. Nil in caches from before guests could be edited.
     var guestsCanInviteOthers: Bool? = nil
     var guestsCanSeeOtherGuests: Bool? = nil
@@ -87,7 +93,7 @@ struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
     /// The zones to show beside the times, when either keeps a different
     /// clock from this device's at the time it applies. Nil otherwise.
     var foreignTimeZones: (start: TimeZone, end: TimeZone)? {
-        guard !isAllDay else { return nil }
+        guard !isAllDay, !isFloating else { return nil }
         let device = TimeZone.current
         let startZone = startTimeZone.flatMap(TimeZone.init(identifier:)) ?? device
         let endZone = endTimeZone.flatMap(TimeZone.init(identifier:)) ?? startZone

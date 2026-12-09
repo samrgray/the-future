@@ -59,6 +59,26 @@ struct TimeZoneOptionsView: View {
     var body: some View {
         List {
             Section {
+                // Like Apple Calendar's Floating: the same clock time in any zone.
+                Toggle("Floating", isOn: Binding(
+                    get: { draft.isFloating },
+                    set: { on in
+                        if on { separate = false }
+                        draft.setFloating(on)
+                    }
+                ))
+            }
+
+            if !draft.isFloating {
+                zoneSections
+            }
+        }
+        .navigationTitle("Time Zone")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder private var zoneSections: some View {
+            Section {
                 Toggle("Separate start and end time zones", isOn: Binding(
                     get: { separate },
                     set: { on in
@@ -87,9 +107,6 @@ struct TimeZoneOptionsView: View {
                     LabeledContent("Ends", value: TimeZoneNames.dayAndTime(draft.end, in: .current))
                 }
             }
-        }
-        .navigationTitle("Time Zone")
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func zoneLink(_ title: String, zone: TimeZone, at date: Date, pick: @escaping (TimeZone) -> Void) -> some View {
