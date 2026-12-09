@@ -45,6 +45,10 @@ struct MonthScrollView: View {
     @State private var viewportFrame: CGRect = .zero
     /// How much of the bottom of the scroll view sits under the bottom bar.
     @State private var viewportBottomInset: CGFloat = 0
+    /// The bottom bar's top edge, in screen points. The grid's visible part ends here.
+    @State private var barTop: CGFloat = 0
+    /// When the last hold opened the new-event editor, so a pinch that follows can undo it.
+    @State private var holdOpenedAt: Date?
     @State private var scrollProxy: ScrollViewProxy?
     @State private var screenHeight: CGFloat = 0
     @AppStorage(BottomBarSettings.showNewEventButtonKey) private var showNewEventButton = true
@@ -286,6 +290,7 @@ struct MonthScrollView: View {
         .padding(.horizontal, 20)
         .frame(height: 50)
         .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minY }) { barTop = $0 }
         .background {
             Color.bottomBar
                 .ignoresSafeArea(edges: .bottom)
@@ -302,8 +307,13 @@ struct MonthScrollView: View {
     }
 
     /// The height of the grid that isn't hidden behind the bottom bar.
+    /// Measured from the bar's own top edge, since the scroll view can reach under the
+    /// bar and the home indicator, and its safe-area inset then doesn't match the bar.
     private var visibleGridHeight: CGFloat {
-        viewportFrame.height - viewportBottomInset
+        if barTop > viewportFrame.minY {
+            return min(barTop, viewportFrame.maxY) - viewportFrame.minY
+        }
+        return viewportFrame.height - viewportBottomInset
     }
 
     private var paneShown: Binding<Bool> {
@@ -429,8 +439,10 @@ struct MonthScrollView: View {
 
     /// Holding a day opens the editor for a new event on it.
     private func holdDay(_ date: Date) {
-        guard !menuOpen, store.defaultCalendarID != nil, newEventDay == nil else { return }
+        // A hold during a pinch is a finger resting, not a request for a new event.
+        guard !menuOpen, pinchStartHeight == nil, store.defaultCalendarID != nil, newEventDay == nil else { return }
         holding = true
+        holdOpenedAt = Date()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         startNewEvent(on: date)
     }
@@ -460,7 +472,14 @@ struct MonthScrollView: View {
         PinchRecognizer(
             onChange: { scale in
                 let base = pinchStartHeight ?? rowHeight
-                if pinchStartHeight == nil { pinchStartHeight = rowHeight }
+                if pinchStartHeight == nil {
+                    pinchStartHeight = rowHeight
+                    // One finger rested long enough to count as a hold just before the second
+                    // landed: that was the start of this pinch, so close the editor it opened.
+                    if let opened = holdOpenedAt, Date().timeIntervalSince(opened) < 0.6 {
+                        newEventDay = nil
+                    }
+                }
                 rowHeight = min(max(base * scale, RowMetrics.minRowHeight), RowMetrics.maxRowHeight)
             },
             onEnd: {
