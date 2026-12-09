@@ -7,18 +7,23 @@ enum TimeScrubTuning {
     /// How long to hold the time before drag mode starts.
     static let holdDuration: TimeInterval = 0.3
 
+    // MARK: Direction
+
+    /// Only one direction counts at a time: sideways for hours, up and down for
+    /// minutes. The first `lockDistance` points of movement pick the direction.
+    static let lockDistance: CGFloat = 10
+    /// To switch, the finger has to travel this far in the other direction, net
+    /// of movement in the current one, so a diagonal or a wobble never switches.
+    static let switchDistance: CGFloat = 30
+
     // MARK: Hours (horizontal)
 
-    /// false: the hour moves relative to where you pressed, one hour per
-    /// `screen width / hoursAcrossScreen`, so nothing jumps when drag mode starts.
-    /// true: the finger's position across the screen is the hour (left edge
-    /// midnight, right edge 11 PM), so the hour jumps to wherever you pressed.
-    static let absoluteHours = false
-    /// Hour ticks across the full screen width.
+    /// Hour ticks across the full screen width; the hour moves one tick at a
+    /// time from where it was, so nothing jumps when drag mode starts.
     static let hoursAcrossScreen: Double = 24
-    /// Relative mode only: holding the finger this close to a screen edge keeps
-    /// moving the hour that way. Hours loop (11 PM wraps to midnight and back),
-    /// so every hour is reachable from any press point.
+    /// Holding the finger this close to a screen edge keeps moving the hour that
+    /// way. Hours loop (11 PM wraps to midnight and back), so every hour is
+    /// reachable from any press point.
     static let edgeZone: CGFloat = 28
     static let edgeHoursPerSecond: Double = 3
 
@@ -45,19 +50,27 @@ enum TimeScrubTuning {
 struct TimeScrubber {
     private typealias T = TimeScrubTuning
 
+    enum Axis: Equatable { case hours, minutes }
+
     let width: CGFloat
     let startX: CGFloat
-    let startHour: Int
 
     private(set) var hour: Int
     private(set) var minute: Int
+    /// Which part the drag is changing; nil until the finger has moved enough to tell.
+    private(set) var axis: Axis?
     /// The minute step the current speed gives, for the readout.
     private(set) var stepMinutes = 1
 
-    /// Hours added to the finger's mapping by holding near an edge.
-    private var shift: Double = 0
-    private var lastY: CGFloat
+    /// The hour where the current horizontal stretch began, and how far it has gone.
+    private var baseHour: Int
+    private var hourTravel: Double = 0
+    private var last: CGPoint
     private var lastTime: TimeInterval
+    /// Movement before a direction is picked.
+    private var unlocked = CGSize.zero
+    /// Net movement in the other direction, toward a switch.
+    private var offAxis: CGFloat = 0
     private var speed: Double = 0
     /// Vertical points not yet turned into a step (up is positive).
     private var pending: CGFloat = 0
@@ -65,65 +78,96 @@ struct TimeScrubber {
     init(hour: Int, minute: Int, at point: CGPoint, width: CGFloat, time: TimeInterval) {
         self.width = max(width, 1)
         startX = point.x
-        startHour = hour
         self.hour = hour
         self.minute = minute
-        lastY = point.y
+        baseHour = hour
+        last = point
         lastTime = time
     }
 
-    var totalMinutes: Int { hour * 60 + minute }
-
     /// Feeds the finger's position. Call it on every move and on a steady timer
     /// while held, so edge movement and slowing down register when the finger is still.
-    /// Returns whether the time changed.
+    /// Returns whether the time or the direction changed.
     @discardableResult
     mutating func update(to point: CGPoint, at time: TimeInterval) -> Bool {
-        let before = totalMinutes
+        let before = (hour, minute, axis)
         let dt = max(time - lastTime, 0.001)
         lastTime = time
+        let dx = point.x - last.x
+        let dy = last.y - point.y  // up is positive
+        last = point
 
-        // Hours.
-        if !T.absoluteHours {
-            let tick = width / CGFloat(T.hoursAcrossScreen)
-            if point.x < T.edgeZone && point.x < startX - tick {
-                shift -= T.edgeHoursPerSecond * dt
-            } else if point.x > width - T.edgeZone && point.x > startX + tick {
-                shift += T.edgeHoursPerSecond * dt
-            }
-        }
-        let raw = Int((rawHour(at: point.x) + shift).rounded())
-        hour = ((raw % 24) + 24) % 24
-
-        // Minutes.
-        let dy = lastY - point.y
-        lastY = point.y
         let instant = Double(abs(dy)) / dt
         speed += (instant - speed) * (1 - exp(-dt / T.speedSmoothing))
+
+        switch axis {
+        case nil:
+            unlocked.width += dx
+            unlocked.height += dy
+            if hypot(unlocked.width, unlocked.height) >= T.lockDistance {
+                // The movement that picked the direction counts toward it.
+                if abs(unlocked.width) >= abs(unlocked.height) {
+                    lock(.hours)
+                    moveHours(by: unlocked.width)
+                } else {
+                    lock(.minutes)
+                    moveMinutes(by: unlocked.height)
+                }
+            }
+        case .hours?:
+            offAxis = max(0, offAxis + abs(dy) - abs(dx))
+            if offAxis >= T.switchDistance {
+                lock(.minutes)
+            } else {
+                moveHours(by: dx)
+            }
+        case .minutes?:
+            offAxis = max(0, offAxis + abs(dx) - abs(dy))
+            if offAxis >= T.switchDistance {
+                lock(.hours)
+            } else {
+                moveMinutes(by: dy)
+            }
+        }
+
+        if axis == .hours {
+            // Holding near an edge keeps going, whether or not the finger moves.
+            let tick = width / CGFloat(T.hoursAcrossScreen)
+            if point.x < T.edgeZone && point.x < startX - tick {
+                hourTravel -= T.edgeHoursPerSecond * dt
+            } else if point.x > width - T.edgeZone && point.x > startX + tick {
+                hourTravel += T.edgeHoursPerSecond * dt
+            }
+            let raw = baseHour + Int(hourTravel.rounded())
+            hour = ((raw % 24) + 24) % 24
+        }
+
+        return before.0 != hour || before.1 != minute || before.2 != axis
+    }
+
+    private mutating func lock(_ new: Axis) {
+        axis = new
+        offAxis = 0
+        pending = 0
+        baseHour = hour
+        hourTravel = 0
+    }
+
+    private mutating func moveHours(by dx: CGFloat) {
+        hourTravel += Double(dx / (width / CGFloat(T.hoursAcrossScreen)))
+    }
+
+    private mutating func moveMinutes(by dy: CGFloat) {
         let step = T.steps.last(where: { speed >= $0.minSpeed }) ?? T.steps[0]
         stepMinutes = step.minutes
         pending += dy
         while abs(pending) >= step.points {
             let direction = pending > 0 ? 1 : -1
             pending -= CGFloat(direction) * step.points
-            stepMinute(direction, by: step.minutes)
+            let next = direction > 0
+                ? (minute / step.minutes + 1) * step.minutes
+                : ((minute + step.minutes - 1) / step.minutes - 1) * step.minutes
+            minute = ((next % 60) + 60) % 60
         }
-
-        return totalMinutes != before
-    }
-
-    private func rawHour(at x: CGFloat) -> Double {
-        if T.absoluteHours {
-            return Double(x / width) * T.hoursAcrossScreen - 0.5
-        }
-        let tick = width / CGFloat(T.hoursAcrossScreen)
-        return Double(startHour) + Double((x - startX) / tick)
-    }
-
-    private mutating func stepMinute(_ direction: Int, by size: Int) {
-        let next = direction > 0
-            ? (minute / size + 1) * size
-            : ((minute + size - 1) / size - 1) * size
-        minute = ((next % 60) + 60) % 60
     }
 }

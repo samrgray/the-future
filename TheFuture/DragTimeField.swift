@@ -7,6 +7,8 @@ struct TimeScrubReadout: Equatable {
     var label: String
     var time: Date
     var stepMinutes: Int
+    /// The part being dragged, once the finger has picked a direction.
+    var axis: TimeScrubber.Axis? = nil
     var isHint = false
 }
 
@@ -15,8 +17,8 @@ struct TimeScrubReadout: Equatable {
 struct DragTimeField: View {
     let label: String
     let time: Date
-    /// The earliest time allowed (an end time can’t go before the start).
-    var earliest: Date? = nil
+    /// Shown in red when not being dragged, such as an end before its start.
+    var isInvalid = false
     let onChange: (Date) -> Void
     @Binding var readout: TimeScrubReadout?
 
@@ -32,7 +34,7 @@ struct DragTimeField: View {
                 active ? Color.accentColor.opacity(0.2) : Color(.tertiarySystemFill),
                 in: RoundedRectangle(cornerRadius: 8)
             )
-            .foregroundStyle(active ? Color.accentColor : Color.primary)
+            .foregroundStyle(active ? Color.accentColor : isInvalid ? Color.red : Color.primary)
             .scaleEffect(active ? 1.1 : 1)
             .animation(.snappy(duration: 0.15), value: active)
             .contentShape(Rectangle())
@@ -47,8 +49,7 @@ struct DragTimeField: View {
             .accessibilityValue(time.formatted(date: .omitted, time: .shortened))
             .accessibilityAdjustableAction { direction in
                 let minutes = direction == .increment ? 5 : -5
-                let next = time.addingTimeInterval(TimeInterval(minutes * 60))
-                if earliest.map({ next >= $0 }) ?? true { onChange(next) }
+                onChange(time.addingTimeInterval(TimeInterval(minutes * 60)))
             }
     }
 
@@ -60,20 +61,16 @@ struct DragTimeField: View {
     private func begin(at point: CGPoint, width: CGFloat) {
         let cal = Calendar.current
         let day = time
-        let minimum = self.earliest
         active = true
         driver.begin(
             hour: cal.component(.hour, from: day),
             minute: cal.component(.minute, from: day),
             at: point,
             width: width
-        ) { hour, minute, step in
-            guard var new = cal.date(bySettingHour: hour, minute: minute, second: 0, of: day) else { return }
-            // The hour loops freely; a time before `earliest` holds at `earliest`
-            // until the drag comes back around past it.
-            if let minimum { new = max(new, minimum) }
-            onChange(new)
-            readout = TimeScrubReadout(label: label, time: new, stepMinutes: step)
+        ) { hour, minute, step, axis in
+            guard let new = cal.date(bySettingHour: hour, minute: minute, second: 0, of: day) else { return }
+            if new != time { onChange(new) }
+            readout = TimeScrubReadout(label: label, time: new, stepMinutes: step, axis: axis)
         }
         readout = TimeScrubReadout(label: label, time: time, stepMinutes: 1)
     }
@@ -102,12 +99,12 @@ final class ScrubDriver {
     private var scrubber: TimeScrubber?
     private var lastPoint = CGPoint.zero
     private var timer: Timer?
-    private var emit: ((Int, Int, Int) -> Void)?
+    private var emit: ((Int, Int, Int, TimeScrubber.Axis?) -> Void)?
     private let selection = UISelectionFeedbackGenerator()
     private var lastStep = 1
 
     func begin(hour: Int, minute: Int, at point: CGPoint, width: CGFloat,
-               emit: @escaping (_ hour: Int, _ minute: Int, _ step: Int) -> Void) {
+               emit: @escaping (_ hour: Int, _ minute: Int, _ step: Int, _ axis: TimeScrubber.Axis?) -> Void) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         selection.prepare()
         scrubber = TimeScrubber(hour: hour, minute: minute,
@@ -148,7 +145,7 @@ final class ScrubDriver {
         }
         if changed || scrubber.stepMinutes != lastStep {
             lastStep = scrubber.stepMinutes
-            emit?(scrubber.hour, scrubber.minute, scrubber.stepMinutes)
+            emit?(scrubber.hour, scrubber.minute, scrubber.stepMinutes, scrubber.axis)
         }
     }
 }
@@ -208,10 +205,10 @@ struct TimeScrubReadoutView: View {
                 Text(readout.label)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Text(readout.time.formatted(DragTimeField.timeStyle))
+                bigTime
                     .font(.system(size: 44, weight: .semibold, design: .monospaced))
                 hourStrip
-                Text(readout.stepMinutes == 1 ? "1 min steps" : "\(readout.stepMinutes) min steps")
+                Text(status)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -222,6 +219,29 @@ struct TimeScrubReadoutView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
         .allowsHitTesting(false)
+    }
+
+    /// "09:05 AM", with the part being dragged in the accent color.
+    private var bigTime: Text {
+        let cal = Calendar.current
+        let hour = cal.component(.hour, from: readout.time)
+        let minute = cal.component(.minute, from: readout.time)
+        let hour12 = hour % 12 == 0 ? 12 : hour % 12
+        let amPM = hour < 12 ? cal.amSymbol : cal.pmSymbol
+        let hourColor: Color = readout.axis == .hours ? .accentColor : .primary
+        let minuteColor: Color = readout.axis == .minutes ? .accentColor : .primary
+        return Text(String(format: "%02d", hour12)).foregroundColor(hourColor)
+            + Text(":")
+            + Text(String(format: "%02d", minute)).foregroundColor(minuteColor)
+            + Text(" " + amPM).foregroundColor(hourColor)
+    }
+
+    private var status: String {
+        switch readout.axis {
+        case .hours?: "Hours"
+        case .minutes?: readout.stepMinutes == 1 ? "Minutes, 1 min steps" : "Minutes, \(readout.stepMinutes) min steps"
+        case nil: "Drag sideways for hours, up or down for minutes"
+        }
     }
 
     /// 24 ticks, one per hour, with the current one lit; taller at 6, noon and 6 PM.

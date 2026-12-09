@@ -56,6 +56,8 @@ struct EventEditorView: View {
         guard isSeries, repeatChanged else { return false }
         return (draft.recurrence?.isAppGenerated ?? false) != isGenerated
     }
+    /// Dragging can set the end before the start; it shows red and can't save.
+    private var endsBeforeStart: Bool { !draft.isAllDay && draft.end < draft.start }
     private var hasChanges: Bool { originalDraft.map { $0 != draft } ?? true }
     private var calendarChanged: Bool { event.map { $0.calendarID != draft.calendarID } ?? false }
     private var repeatChanged: Bool { originalDraft.map { $0.recurrence != draft.recurrence } ?? false }
@@ -93,11 +95,11 @@ struct EventEditorView: View {
                         HStack(spacing: 6) {
                             DatePicker("Ends", selection: Binding(
                                 get: { draft.end },
-                                set: { draft.end = max(Self.date($0, keepingTimeOf: draft.end), draft.start) }
+                                set: { draft.end = Self.date($0, keepingTimeOf: draft.end) }
                             ), in: Calendar.current.startOfDay(for: draft.start)..., displayedComponents: [.date])
                             .labelsHidden()
                             if !draft.isAllDay {
-                                DragTimeField(label: "Ends", time: draft.end, earliest: draft.start, onChange: { draft.end = max($0, draft.start) }, readout: $timeReadout)
+                                DragTimeField(label: "Ends", time: draft.end, isInvalid: endsBeforeStart, onChange: { draft.end = $0 }, readout: $timeReadout)
                             }
                         }
                     }
@@ -194,7 +196,7 @@ struct EventEditorView: View {
                                 Task { await save(.thisEvent) }
                             }
                         }
-                        .disabled(!hasChanges)
+                        .disabled(!hasChanges || endsBeforeStart)
                     }
                 }
             }
