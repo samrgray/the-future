@@ -41,10 +41,12 @@ struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
     let attendees: [Attendee]
     let organizer: String?
     let selfDeclined: Bool
-    /// One occurrence of a repeating event. Optional so older caches still decode.
-    let isRecurring: Bool?
+    /// For one occurrence of a repeating event, the ID of the series it belongs to.
+    let seriesID: String?
     /// False for invitations whose details only the organizer can change.
     let canModify: Bool?
+
+    var isRecurring: Bool { seriesID != nil }
 
     /// Google's own event ID, without the calendar prefix.
     var eventID: String { String(id.dropFirst(calendarID.count + 1)) }

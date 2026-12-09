@@ -120,6 +120,84 @@ final class EventStore: ObservableObject {
         replace(oldID: event.id, with: nil)
     }
 
+    // MARK: - Repeating series
+
+    /// Applies the edits made to one occurrence to its whole series.
+    /// Title, location and notes are copied if they changed. A change of time
+    /// is applied as a shift: the series keeps its own start date, moved by
+    /// the same number of days, and takes the new time of day and length.
+    /// Returns the edited occurrence as reloaded from Google, if it can be found.
+    func saveSeries(_ draft: EventDraft, occurrence: CalendarEvent, originalDraft: EventDraft) async throws -> CalendarEvent? {
+        guard let seriesID = occurrence.seriesID else {
+            return try await save(draft, original: occurrence, originalDraft: originalDraft)
+        }
+        let series = try await api.event(calendarID: occurrence.calendarID, eventID: seriesID, palette: palette)
+        let seriesDraft = EventDraft(event: series)
+        var updated = seriesDraft
+
+        if draft.title != originalDraft.title { updated.title = draft.title }
+        if draft.location != originalDraft.location { updated.location = draft.location }
+        if draft.notes != originalDraft.notes { updated.notes = draft.notes }
+
+        if draft.isAllDay != originalDraft.isAllDay || draft.start != originalDraft.start || draft.end != originalDraft.end {
+            let dayShift = cal.dayCount(from: originalDraft.start, to: draft.start)
+            let seriesDay = cal.date(byAdding: .day, value: dayShift, to: cal.startOfDay(for: series.start)) ?? series.start
+            updated.isAllDay = draft.isAllDay
+            if draft.isAllDay {
+                updated.start = seriesDay
+                let days = cal.dayCount(from: draft.start, to: draft.end)
+                updated.end = cal.date(byAdding: .day, value: days, to: seriesDay) ?? seriesDay
+            } else {
+                let time = cal.dateComponents([.hour, .minute], from: draft.start)
+                updated.start = cal.date(bySettingHour: time.hour ?? 9, minute: time.minute ?? 0, second: 0, of: seriesDay) ?? seriesDay
+                updated.end = updated.start.addingTimeInterval(draft.end.timeIntervalSince(draft.start))
+            }
+        }
+
+        if updated != seriesDraft {
+            _ = try await api.update(
+                calendarID: series.calendarID,
+                eventID: seriesID,
+                body: updated.payload(comparedTo: seriesDraft),
+                palette: palette
+            )
+        }
+        var calendarID = occurrence.calendarID
+        if draft.calendarID != occurrence.calendarID {
+            _ = try await api.move(calendarID: occurrence.calendarID, eventID: seriesID, to: draft.calendarID, palette: palette)
+            calendarID = draft.calendarID
+        }
+
+        // Every occurrence may have changed, so reload rather than patch locally.
+        removeSeries(seriesID)
+        await reloadVisible()
+        return visibleEvents(weekStart: cal.weekStart(for: draft.start)).first {
+            $0.seriesID == seriesID && $0.calendarID == calendarID && cal.isDate($0.start, inSameDayAs: draft.start)
+        }
+    }
+
+    func deleteSeries(of occurrence: CalendarEvent) async throws {
+        guard let seriesID = occurrence.seriesID else { return try await delete(occurrence) }
+        try await api.delete(calendarID: occurrence.calendarID, eventID: seriesID)
+        removeSeries(seriesID)
+        await reloadVisible()
+    }
+
+    private func removeSeries(_ seriesID: String) {
+        for key in chunks.keys {
+            chunks[key]?.removeAll { $0.seriesID == seriesID }
+        }
+        rebuildIndex()
+        saveCache()
+    }
+
+    /// Marks everything stale and refetches around the current scroll position.
+    /// Other cached months are refetched when scrolled to.
+    private func reloadVisible() async {
+        freshChunks.removeAll()
+        await loadAround(anchor)
+    }
+
     /// Swaps an event in the local chunks without waiting for a refetch.
     private func replace(oldID: String?, with event: CalendarEvent?) {
         if let oldID {

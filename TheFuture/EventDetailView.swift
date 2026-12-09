@@ -95,7 +95,9 @@ struct EventDetailView: View {
         }) {
             EventEditorView(
                 editing: event,
-                onSaved: { event = $0 },
+                onSaved: { saved in
+                    if let saved { event = saved } else { deleted = true }
+                },
                 onDeleted: { deleted = true }
             )
             .environmentObject(store)

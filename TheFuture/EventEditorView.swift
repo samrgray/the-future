@@ -4,7 +4,9 @@ import SwiftUI
 struct EventEditorView: View {
     /// Nil when creating.
     let event: CalendarEvent?
-    var onSaved: (CalendarEvent) -> Void = { _ in }
+    /// Called with the saved event, or nil if it can't be shown any more
+    /// (a reloaded series where the occurrence moved).
+    var onSaved: (CalendarEvent?) -> Void = { _ in }
     var onDeleted: () -> Void = {}
 
     @EnvironmentObject private var store: EventStore
@@ -16,10 +18,11 @@ struct EventEditorView: View {
     @State private var saving = false
     @State private var errorMessage: String?
     @State private var confirmingDelete = false
+    @State private var choosingSaveScope = false
     @FocusState private var titleFocused: Bool
 
     /// New event on `day`.
-    init(newOn day: Date, calendarID: String, onSaved: @escaping (CalendarEvent) -> Void = { _ in }) {
+    init(newOn day: Date, calendarID: String, onSaved: @escaping (CalendarEvent?) -> Void = { _ in }) {
         event = nil
         originalDraft = nil
         _draft = State(initialValue: .new(on: day, calendarID: calendarID))
@@ -27,7 +30,7 @@ struct EventEditorView: View {
     }
 
     /// Edit `event`.
-    init(editing event: CalendarEvent, onSaved: @escaping (CalendarEvent) -> Void, onDeleted: @escaping () -> Void) {
+    init(editing event: CalendarEvent, onSaved: @escaping (CalendarEvent?) -> Void, onDeleted: @escaping () -> Void) {
         self.event = event
         let draft = EventDraft(event: event)
         originalDraft = draft
@@ -39,6 +42,7 @@ struct EventEditorView: View {
     private var isEditing: Bool { event != nil }
     private var isRecurring: Bool { event?.isRecurring == true }
     private var hasChanges: Bool { originalDraft.map { $0 != draft } ?? true }
+    private var calendarChanged: Bool { event.map { $0.calendarID != draft.calendarID } ?? false }
 
     var body: some View {
         NavigationStack {
@@ -80,10 +84,11 @@ struct EventEditorView: View {
                             .tag(calendar.id)
                         }
                     }
-                    .disabled(isRecurring)
                 } footer: {
                     if isRecurring {
-                        Text("This is one occurrence of a repeating event. Changes apply to this occurrence only.")
+                        Text(calendarChanged
+                             ? "This is a repeating event. Moving it to another calendar moves the whole series."
+                             : "This is a repeating event. When you save, you’ll choose whether changes apply to this event only or to all events in the series.")
                     }
                 }
 
@@ -112,24 +117,53 @@ struct EventEditorView: View {
                         ProgressView()
                     } else {
                         Button(isEditing ? "Save" : "Add") {
-                            Task { await save() }
+                            if isRecurring {
+                                choosingSaveScope = true
+                            } else {
+                                Task { await save(wholeSeries: false) }
+                            }
                         }
                         .disabled(!hasChanges)
                     }
                 }
             }
             .confirmationDialog(
-                isRecurring ? "Delete this occurrence?" : "Delete this event?",
+                isRecurring ? "This is a repeating event." : "Delete this event?",
                 isPresented: $confirmingDelete,
                 titleVisibility: .visible
             ) {
-                Button("Delete Event", role: .destructive) {
-                    Task { await delete() }
+                if isRecurring {
+                    Button("Delete This Event Only", role: .destructive) {
+                        Task { await delete(wholeSeries: false) }
+                    }
+                    Button("Delete All Events", role: .destructive) {
+                        Task { await delete(wholeSeries: true) }
+                    }
+                } else {
+                    Button("Delete Event", role: .destructive) {
+                        Task { await delete(wholeSeries: false) }
+                    }
                 }
             } message: {
-                Text(isRecurring
-                     ? "Only this occurrence will be removed from Google Calendar."
-                     : "It will be removed from Google Calendar.")
+                Text("It will be removed from Google Calendar.")
+            }
+            .confirmationDialog(
+                "This is a repeating event.",
+                isPresented: $choosingSaveScope,
+                titleVisibility: .visible
+            ) {
+                if !calendarChanged {
+                    Button("Save for This Event Only") {
+                        Task { await save(wholeSeries: false) }
+                    }
+                }
+                Button("Save for All Events") {
+                    Task { await save(wholeSeries: true) }
+                }
+            } message: {
+                Text(calendarChanged
+                     ? "Moving it to another calendar applies to every event in the series."
+                     : "Changes to the time keep each event on its own day.")
             }
             .alert(
                 "Couldn’t save to Google Calendar",
@@ -146,24 +180,34 @@ struct EventEditorView: View {
         }
     }
 
-    private func save() async {
+    private func save(wholeSeries: Bool) async {
         saving = true
         defer { saving = false }
         do {
-            let saved = try await store.save(draft, original: event, originalDraft: originalDraft)
-            onSaved(saved)
+            if wholeSeries, let event, let originalDraft {
+                onSaved(try await store.saveSeries(draft, occurrence: event, originalDraft: originalDraft))
+            } else {
+                var single = draft
+                // A single occurrence can't move calendars on its own.
+                if let event, event.isRecurring { single.calendarID = event.calendarID }
+                onSaved(try await store.save(single, original: event, originalDraft: originalDraft))
+            }
             dismiss()
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func delete() async {
+    private func delete(wholeSeries: Bool) async {
         guard let event else { return }
         saving = true
         defer { saving = false }
         do {
-            try await store.delete(event)
+            if wholeSeries {
+                try await store.deleteSeries(of: event)
+            } else {
+                try await store.delete(event)
+            }
             onDeleted()
             dismiss()
         } catch {

@@ -89,6 +89,12 @@ struct GoogleCalendarAPI: Sendable {
         return try Self.require(Self.makeEvent(e, calendarID: calendarID, palette: palette))
     }
 
+    func event(calendarID: String, eventID: String, palette: [String: EventColor]) async throws -> CalendarEvent {
+        let path = Self.eventsPath(calendarID) + "/" + Self.encode(eventID)
+        let e: APIEvent = try await get(path, query: [])
+        return try Self.require(Self.makeEvent(e, calendarID: calendarID, palette: palette))
+    }
+
     /// PATCH: only the fields in `body` change.
     func update(calendarID: String, eventID: String, body: Data, palette: [String: EventColor]) async throws -> CalendarEvent {
         let path = Self.eventsPath(calendarID) + "/" + Self.encode(eventID)
@@ -223,7 +229,7 @@ struct GoogleCalendarAPI: Sendable {
             attendees: attendees,
             organizer: e.organizer?.displayName ?? e.organizer?.email,
             selfDeclined: attendees.contains { $0.isSelf && $0.response == "declined" },
-            isRecurring: e.recurringEventId != nil,
+            seriesID: e.recurringEventId,
             // Google marks the organizer with self: true when it’s the calendar this copy is on.
             canModify: e.organizer == nil || e.organizer?.isSelf == true || e.guestsCanModify == true
         )
