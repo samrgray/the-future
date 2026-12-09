@@ -69,15 +69,21 @@ struct EventDraft: Equatable {
         }
     }
 
-    /// Changes the start and moves the end with it, keeping the duration.
-    mutating func moveStart(to newStart: Date) {
+    /// Changes the start and, unless `keepingDuration` is false, moves the end
+    /// with it so the event keeps its length.
+    mutating func moveStart(to newStart: Date, keepingDuration: Bool = true) {
         let cal = Self.cal
         if isAllDay {
             let days = cal.dayCount(from: start, to: newStart)
-            end = cal.date(byAdding: .day, value: days, to: end) ?? end
+            if keepingDuration {
+                end = cal.date(byAdding: .day, value: days, to: end) ?? end
+            }
             start = cal.startOfDay(for: newStart)
+            end = max(end, start)
         } else {
-            end = end.addingTimeInterval(newStart.timeIntervalSince(start))
+            if keepingDuration {
+                end = end.addingTimeInterval(newStart.timeIntervalSince(start))
+            }
             start = newStart
         }
         if case .onDate(let last)? = recurrence?.end, last < cal.startOfDay(for: start) {

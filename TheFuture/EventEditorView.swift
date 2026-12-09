@@ -26,6 +26,9 @@ struct EventEditorView: View {
     @FocusState private var titleFocused: Bool
     /// The live time shown over the form while a time is being dragged.
     @State private var timeScrub = TimeScrubState()
+    /// Linked: changing the start moves the end too, keeping the duration.
+    /// Unlinked: start and end change independently.
+    @State private var durationLinked = true
 
     /// New event on `day`.
     init(newOn day: Date, calendarID: String, onSaved: @escaping (CalendarEvent?) -> Void = { _ in }) {
@@ -83,13 +86,16 @@ struct EventEditorView: View {
                         HStack(spacing: 6) {
                             DatePicker("Starts", selection: Binding(
                                 get: { draft.start },
-                                set: { draft.moveStart(to: Self.date($0, keepingTimeOf: draft.start)) }
+                                set: { draft.moveStart(to: Self.date($0, keepingTimeOf: draft.start), keepingDuration: durationLinked) }
                             ), displayedComponents: [.date])
                             .labelsHidden()
                             if !draft.isAllDay {
-                                DragTimeField(label: "Starts", time: draft.start, onChange: { draft.moveStart(to: $0) }, scrub: timeScrub)
+                                DragTimeField(label: "Starts", time: draft.start, onChange: { draft.moveStart(to: $0, keepingDuration: durationLinked) }, scrub: timeScrub)
                             }
                         }
+                    }
+                    if !draft.isAllDay {
+                        durationRow
                     }
                     LabeledContent("Ends") {
                         HStack(spacing: 6) {
@@ -260,6 +266,55 @@ struct EventEditorView: View {
             }
             .task { await loadSeries() }
         }
+    }
+
+    /// The event's length, with a link that keeps it when the start moves.
+    private var durationRow: some View {
+        HStack(spacing: 10) {
+            Spacer()
+            Text(Self.durationText(from: draft.start, to: draft.end))
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(endsBeforeStart ? Color.red : Color.secondary)
+            Button {
+                durationLinked.toggle()
+            } label: {
+                Image(systemName: "link")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(durationLinked ? Color.accentColor : Color.secondary)
+                    .overlay {
+                        if !durationLinked {
+                            // A slash through the link while unlinked.
+                            Capsule()
+                                .fill(Color.secondary)
+                                .frame(width: 2, height: 20)
+                                .rotationEffect(.degrees(45))
+                        }
+                    }
+                    .frame(width: 28, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(durationLinked ? "Duration linked" : "Duration unlinked")
+            .accessibilityHint("Toggles whether changing the start moves the end")
+        }
+        .listRowSeparator(.hidden)
+    }
+
+    /// "1 hr 30 min", "45 min", "2 days 1 hr"; negative when the end is before the start.
+    private static func durationText(from start: Date, to end: Date) -> String {
+        let totalMinutes = Int((end.timeIntervalSince(start) / 60).rounded())
+        let sign = totalMinutes < 0 ? "−" : ""
+        var minutes = abs(totalMinutes)
+        let days = minutes / (24 * 60)
+        minutes -= days * 24 * 60
+        let hours = minutes / 60
+        minutes -= hours * 60
+        var parts: [String] = []
+        if days > 0 { parts.append(days == 1 ? "1 day" : "\(days) days") }
+        if hours > 0 { parts.append("\(hours) hr") }
+        if minutes > 0 || parts.isEmpty { parts.append("\(minutes) min") }
+        return sign + parts.joined(separator: " ")
     }
 
     /// `day`'s date with the hour and minute of `time`, since the date pickers only show dates.
