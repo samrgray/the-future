@@ -26,6 +26,7 @@ final class RowFrames {
 struct MonthScrollView: View {
     @EnvironmentObject private var store: EventStore
     @EnvironmentObject private var auth: GoogleAuth
+    @Environment(\.displayScale) private var displayScale
 
     @State private var rowHeight: CGFloat
     @State private var pinchStartHeight: CGFloat?
@@ -221,7 +222,10 @@ struct MonthScrollView: View {
             // solid background. The grid ends at its top edge, which fit month lines up with.
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
             .overlay(alignment: .bottom) { errorBanner }
-            .onAppear { store.ensureLoaded(around: topWeek ?? todayAnchor) }
+            .onAppear {
+                rowHeight = snapped(rowHeight)
+                store.ensureLoaded(around: topWeek ?? todayAnchor)
+            }
             .onChange(of: topWeek) { _, week in
                 if let week { store.ensureLoaded(around: week) }
             }
@@ -350,6 +354,13 @@ struct MonthScrollView: View {
         return nil
     }
 
+    /// Row heights are kept to whole device pixels, so every row starts on a pixel and
+    /// 1px lines along a cell's bottom edge (today's outline) never land between two.
+    private func snapped(_ height: CGFloat) -> CGFloat {
+        let scale = max(displayScale, 1)
+        return (height * scale).rounded() / scale
+    }
+
     private var paneShown: Binding<Bool> {
         Binding(get: { pane != nil }, set: { if !$0 { pane = nil } })
     }
@@ -475,10 +486,10 @@ struct MonthScrollView: View {
 
         if closingPane { pane = nil }
         withAnimation(.snappy) {
-            rowHeight = height
+            rowHeight = snapped(height)
             topWeek = first
         }
-        UserDefaults.standard.set(Double(height), forKey: Self.heightKey)
+        UserDefaults.standard.set(Double(snapped(height)), forKey: Self.heightKey)
         // The resize can leave the scroll position a little off, so once the rows have
         // settled, put the month's first week exactly at the top.
         Task { @MainActor in
@@ -547,7 +558,7 @@ struct MonthScrollView: View {
                         newEventDay = nil
                     }
                 }
-                rowHeight = min(max(base * scale, RowMetrics.minRowHeight), RowMetrics.maxRowHeight)
+                rowHeight = snapped(min(max(base * scale, RowMetrics.minRowHeight), RowMetrics.maxRowHeight))
             },
             onEnd: {
                 pinchStartHeight = nil
