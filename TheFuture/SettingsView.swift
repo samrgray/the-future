@@ -6,6 +6,7 @@ struct SettingsView: View {
     @EnvironmentObject private var auth: GoogleAuth
     var onClose: () -> Void = {}
     @State private var syncing = false
+    @AppStorage(RowMetrics.eventFontKey) private var eventFont = RowMetrics.defaultEventFont
 
     var body: some View {
         NavigationStack {
@@ -24,6 +25,9 @@ struct SettingsView: View {
                             .buttonStyle(MenuRowStyle())
                         }
                         syncStatus
+
+                        sectionLabel("Month view")
+                        eventFontRow
 
                         sectionLabel("Calendars")
                         ForEach(store.calendars) { calendar in
@@ -117,6 +121,60 @@ struct SettingsView: View {
             .padding(.leading, 44)
             .padding(.trailing, 16)
             .padding(.top, 2)
+    }
+
+    /// Event text size in the month grid. The grid beside the menu updates as it changes.
+    private var eventFontRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "textformat.size")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 24)
+            Text("Event text")
+                .font(.system(size: 15))
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                fontStepButton("minus", by: -1)
+                Text("\(Int(eventFont))")
+                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                    .frame(minWidth: 26)
+                fontStepButton("plus", by: 1)
+            }
+            .background(Color.menuDivider.opacity(0.6), in: Capsule())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Event text size")
+            .accessibilityValue("\(Int(eventFont)) points")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: stepFont(by: 1)
+                case .decrement: stepFont(by: -1)
+                @unknown default: break
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 36)
+    }
+
+    private func fontStepButton(_ icon: String, by step: Double) -> some View {
+        let next = eventFont + step
+        return Button {
+            stepFont(by: step)
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .bold))
+                .frame(width: 30, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(RowMetrics.eventFontRange.contains(next) ? Color.primary : Color.secondary.opacity(0.5))
+        .disabled(!RowMetrics.eventFontRange.contains(next))
+    }
+
+    private func stepFont(by step: Double) {
+        let next = eventFont + step
+        guard RowMetrics.eventFontRange.contains(next) else { return }
+        withAnimation(.snappy(duration: 0.2)) { eventFont = next }
     }
 
     private func calendarRow(_ calendar: GCalendar) -> some View {

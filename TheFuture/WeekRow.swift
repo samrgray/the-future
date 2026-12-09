@@ -2,7 +2,15 @@ import SwiftUI
 
 enum RowMetrics {
     static let header: CGFloat = 22
-    static let laneHeight: CGFloat = 15
+    /// Event text size in the month grid, set in the side menu.
+    static let eventFontKey = "eventFontSize"
+    static let defaultEventFont: Double = 10
+    static let eventFontRange: ClosedRange<Double> = 8...16
+
+    /// Height of one event lane, scaled with the event text size (15 at the default 10).
+    static func laneHeight(for fontSize: CGFloat) -> CGFloat {
+        (fontSize * 1.5).rounded()
+    }
     static let laneGap: CGFloat = 2
     static let minRowHeight: CGFloat = 48
     static let maxRowHeight: CGFloat = 640
@@ -38,7 +46,7 @@ struct WeekLayout {
     let visible: [Segment]
     let overflow: [Overflow]
 
-    init(events: [CalendarEvent], weekStart: Date, height: CGFloat, calendar cal: Calendar) {
+    init(events: [CalendarEvent], weekStart: Date, height: CGFloat, laneHeight: CGFloat, calendar cal: Calendar) {
         var segments = events.map { e in
             let s = min(6, max(0, cal.dayCount(from: weekStart, to: e.start)))
             let end = min(6, max(s, cal.dayCount(from: weekStart, to: e.lastMoment)))
@@ -65,7 +73,7 @@ struct WeekLayout {
         }
 
         let available = height - RowMetrics.header - 2
-        let maxLanes = max(1, Int((available + RowMetrics.laneGap) / (RowMetrics.laneHeight + RowMetrics.laneGap)))
+        let maxLanes = max(1, Int((available + RowMetrics.laneGap) / (laneHeight + RowMetrics.laneGap)))
 
         var perDay = [Int](repeating: 0, count: 7)
         for s in segments { for c in s.columns { perDay[c] += 1 } }
@@ -100,12 +108,16 @@ struct WeekRow: View {
     var onHoldDay: (Date) -> Void = { _ in }
     var onHoldEnded: () -> Void = {}
 
+    @AppStorage(RowMetrics.eventFontKey) private var eventFont = RowMetrics.defaultEventFont
     private let cal = Calendar.current
+
+    private var fontSize: CGFloat { CGFloat(eventFont) }
+    private var laneHeight: CGFloat { RowMetrics.laneHeight(for: fontSize) }
 
     var body: some View {
         GeometryReader { geo in
             let colWidth = geo.size.width / 7
-            let layout = WeekLayout(events: events, weekStart: weekStart, height: height, calendar: cal)
+            let layout = WeekLayout(events: events, weekStart: weekStart, height: height, laneHeight: laneHeight, calendar: cal)
             let gap = topGap
             let stepX = (CGFloat(firstOfMonthCol ?? 0) * colWidth).rounded()
 
@@ -191,17 +203,17 @@ struct WeekRow: View {
                 // A bar running across the month change is drawn in two pieces, one per level.
                 ForEach(pieces(layout.visible)) { piece in
                     chip(piece.segment)
-                        .frame(width: CGFloat(piece.to - piece.from + 1) * colWidth - 3, height: RowMetrics.laneHeight)
+                        .frame(width: CGFloat(piece.to - piece.from + 1) * colWidth - 3, height: laneHeight)
                         .offset(x: CGFloat(piece.from) * colWidth + 1.5, y: dropY(piece.from) + laneY(piece.segment.lane))
                 }
 
                 ForEach(layout.overflow) { more in
                     Text("+\(more.count) more")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: fontSize, weight: .medium))
                         .foregroundStyle(Color.dimmedText)
                         .lineLimit(1)
                         .padding(.horizontal, 4)
-                        .frame(width: colWidth - 3, height: RowMetrics.laneHeight, alignment: .leading)
+                        .frame(width: colWidth - 3, height: laneHeight, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture { onShowDay(day(more.col)) }
                         .offset(x: CGFloat(more.col) * colWidth + 1.5, y: dropY(more.col) + laneY(more.lane))
@@ -257,7 +269,7 @@ struct WeekRow: View {
     }
 
     private func laneY(_ lane: Int) -> CGFloat {
-        RowMetrics.header + CGFloat(lane) * (RowMetrics.laneHeight + RowMetrics.laneGap)
+        RowMetrics.header + CGFloat(lane) * (laneHeight + RowMetrics.laneGap)
     }
 
     private func day(_ i: Int) -> Date {
@@ -289,7 +301,7 @@ struct WeekRow: View {
         Group {
             if segment.isBar {
                 Text(event.title)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: fontSize, weight: .semibold))
                     .foregroundStyle(event.selfDeclined ? Color.dimmedText : fg)
                     .padding(.horizontal, 4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -304,7 +316,7 @@ struct WeekRow: View {
                         .frame(width: 3)
                         .padding(.vertical, 2)
                     Text(event.title)
-                        .font(.system(size: 10))
+                        .font(.system(size: fontSize))
                         .foregroundStyle(event.selfDeclined ? Color.dimmedText : Color.primary)
                 }
                 .padding(.horizontal, 2)
