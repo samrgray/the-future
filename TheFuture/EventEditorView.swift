@@ -25,7 +25,7 @@ struct EventEditorView: View {
     @State private var choosingSaveScope = false
     @FocusState private var titleFocused: Bool
     /// The live time shown over the form while a time is being dragged.
-    @State private var timeReadout: TimeScrubReadout?
+    @State private var timeScrub = TimeScrubState()
 
     /// New event on `day`.
     init(newOn day: Date, calendarID: String, onSaved: @escaping (CalendarEvent?) -> Void = { _ in }) {
@@ -87,7 +87,7 @@ struct EventEditorView: View {
                             ), displayedComponents: [.date])
                             .labelsHidden()
                             if !draft.isAllDay {
-                                DragTimeField(label: "Starts", time: draft.start, onChange: { draft.moveStart(to: $0) }, readout: $timeReadout)
+                                DragTimeField(label: "Starts", time: draft.start, onChange: { draft.moveStart(to: $0) }, scrub: timeScrub)
                             }
                         }
                     }
@@ -99,7 +99,7 @@ struct EventEditorView: View {
                             ), in: Calendar.current.startOfDay(for: draft.start)..., displayedComponents: [.date])
                             .labelsHidden()
                             if !draft.isAllDay {
-                                DragTimeField(label: "Ends", time: draft.end, isInvalid: endsBeforeStart, onChange: { draft.end = $0 }, readout: $timeReadout)
+                                DragTimeField(label: "Ends", time: draft.end, isInvalid: endsBeforeStart, onChange: { draft.end = $0 }, scrub: timeScrub)
                             }
                         }
                     }
@@ -170,15 +170,11 @@ struct EventEditorView: View {
                     }
                 }
             }
-            .scrollDisabled(timeReadout.map { !$0.isHint } ?? false)
+            .scrollDisabled(timeScrub.isDragging)
             .overlay(alignment: .top) {
-                if let timeReadout {
-                    TimeScrubReadoutView(readout: timeReadout)
-                        .padding(.top, 8)
-                        .transition(.opacity.combined(with: .scale(scale: 0.95)))
-                }
+                TimeScrubOverlay(state: timeScrub)
             }
-            .animation(.easeOut(duration: 0.15), value: timeReadout == nil)
+            .animation(.easeOut(duration: 0.15), value: timeScrub.isShown)
             .navigationTitle(isEditing ? "Edit Event" : "New Event")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

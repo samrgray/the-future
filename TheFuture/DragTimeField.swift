@@ -15,6 +15,38 @@ struct TimeScrubReadout: Equatable {
     var isHint = false
 }
 
+/// The readout shared by an editor's time fields. Observable, so only the
+/// overlay that reads `readout` redraws as the finger moves; the editor reads
+/// just `isShown` and `isDragging`, which change once per drag.
+@Observable
+final class TimeScrubState {
+    private(set) var readout: TimeScrubReadout?
+    private(set) var isShown = false
+    private(set) var isDragging = false
+
+    func set(_ new: TimeScrubReadout?) {
+        readout = new
+        let shown = new != nil
+        let dragging = new.map { !$0.isHint } ?? false
+        // Only on a real change, so the editor isn't redrawn every frame.
+        if shown != isShown { isShown = shown }
+        if dragging != isDragging { isDragging = dragging }
+    }
+}
+
+/// Shows the readout at the top of the editor while there is one.
+struct TimeScrubOverlay: View {
+    let state: TimeScrubState
+
+    var body: some View {
+        if let readout = state.readout {
+            TimeScrubReadoutView(readout: readout)
+                .padding(.top, 8)
+                .transition(.opacity.combined(with: .scale(scale: 0.95)))
+        }
+    }
+}
+
 /// A time that changes by holding it, then dragging: sideways for the hour,
 /// up and down for minutes (faster drags take bigger steps).
 struct DragTimeField: View {
@@ -23,7 +55,9 @@ struct DragTimeField: View {
     /// Shown in red when not being dragged, such as an end before its start.
     var isInvalid = false
     let onChange: (Date) -> Void
-    @Binding var readout: TimeScrubReadout?
+    /// Where the live readout goes; only the overlay reads it, so the form
+    /// doesn't redraw on every frame of a drag.
+    let scrub: TimeScrubState
 
     @State private var driver = ScrubDriver()
     @State private var active = false
@@ -55,15 +89,21 @@ struct DragTimeField: View {
             }
     }
 
-    /// "09:05 AM": a leading zero, digits of equal width, and room for the wider
-    /// of AM and PM keep every character in place while dragging.
+    /// "9:05 AM": room for a two-digit hour, digits of equal width, and room for
+    /// the wider of AM and PM keep every character in place while dragging.
     static func timeText(_ time: Date) -> some View {
         let cal = Calendar.current
         let hour = cal.component(.hour, from: time)
         let minute = cal.component(.minute, from: time)
-        let digits = String(format: "%02d:%02d", hour % 12 == 0 ? 12 : hour % 12, minute)
         return HStack(spacing: 4) {
-            Text(digits).monospacedDigit()
+            HStack(spacing: 0) {
+                ZStack(alignment: .trailing) {
+                    Text("00").hidden()
+                    Text(String(hour % 12 == 0 ? 12 : hour % 12))
+                }
+                Text(String(format: ":%02d", minute))
+            }
+            .monospacedDigit()
             ZStack(alignment: .leading) {
                 Text(cal.amSymbol).hidden()
                 Text(cal.pmSymbol).hidden()
@@ -84,26 +124,26 @@ struct DragTimeField: View {
         ) { scrubber in
             guard let new = cal.date(bySettingHour: scrubber.hour, minute: scrubber.minute, second: 0, of: day) else { return }
             if new != time { onChange(new) }
-            readout = TimeScrubReadout(
+            scrub.set(TimeScrubReadout(
                 label: label, time: new, stepMinutes: scrubber.stepMinutes, axis: scrubber.axis,
                 hourFraction: scrubber.hourFraction, minuteFraction: scrubber.minuteFraction
-            )
+            ))
         }
-        readout = TimeScrubReadout(label: label, time: time, stepMinutes: TimeScrubTuning.coarseMinutes)
+        scrub.set(TimeScrubReadout(label: label, time: time, stepMinutes: TimeScrubTuning.coarseMinutes))
     }
 
     private func end() {
         driver.end()
         active = false
-        readout = nil
+        scrub.set(nil)
     }
 
     private func showHint() {
         let hint = TimeScrubReadout(label: label, time: time, stepMinutes: TimeScrubTuning.coarseMinutes, isHint: true)
-        readout = hint
+        scrub.set(hint)
         Task {
             try? await Task.sleep(for: .seconds(1.8))
-            if readout == hint { readout = nil }
+            if scrub.readout == hint { scrub.set(nil) }
         }
     }
 }
@@ -229,7 +269,6 @@ struct TimeScrubReadoutView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
                 wheels
-                hourStrip
             }
         }
         .padding(.horizontal, 20)
@@ -242,41 +281,36 @@ struct TimeScrubReadoutView: View {
 
     private var wheels: some View {
         HStack(spacing: 0) {
-            TimeWheel(fraction: readout.hourFraction, active: readout.axis == .hours) { offset in
+            // No leading zero, but right-aligned in a two-digit space, so the
+            // last digit stays put beside the colon.
+            TimeWheel(fraction: readout.hourFraction, alignment: .trailing) { offset in
                 let h = ((hour + offset) % 24 + 24) % 24
-                return String(format: "%02d", h % 12 == 0 ? 12 : h % 12)
+                return String(h % 12 == 0 ? 12 : h % 12)
             }
             Text(":")
                 .font(TimeWheel.font)
                 .padding(.bottom, 4)
-            TimeWheel(fraction: readout.minuteFraction, active: readout.axis == .minutes) { offset in
+            TimeWheel(fraction: readout.minuteFraction) { offset in
                 var m = minute
                 for _ in 0..<abs(offset) {
                     m = TimeScrubber.minute(after: m, step: readout.stepMinutes, direction: offset > 0 ? 1 : -1)
                 }
                 return String(format: "%02d", m)
             }
-            Text(hour < 12 ? cal.amSymbol : cal.pmSymbol)
-                .font(.system(size: 22, weight: .semibold))
-                .padding(.leading, 8)
+            // As wide as the wider of AM and PM, so switching doesn't shift the wheels.
+            ZStack(alignment: .leading) {
+                Text(cal.amSymbol).hidden()
+                Text(cal.pmSymbol).hidden()
+                Text(hour < 12 ? cal.amSymbol : cal.pmSymbol)
+            }
+            .font(.system(size: 22, weight: .semibold))
+            .padding(.leading, 8)
         }
         .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(Color(.tertiarySystemFill))
                 .frame(height: TimeWheel.rowHeight)
         )
-    }
-
-    /// 24 ticks, one per hour, with the current one lit; taller at 6, noon and 6 PM.
-    private var hourStrip: some View {
-        HStack(alignment: .bottom, spacing: 3) {
-            ForEach(0..<24, id: \.self) { h in
-                Capsule()
-                    .fill(h == hour ? Color.primary : Color.secondary.opacity(h < 12 ? 0.25 : 0.45))
-                    .frame(width: 5, height: h == hour ? 18 : (h % 6 == 0 ? 12 : 8))
-            }
-        }
-        .frame(height: 18)
     }
 }
 
@@ -286,11 +320,12 @@ struct TimeScrubReadoutView: View {
 struct TimeWheel: View {
     /// How far the drum has turned toward the next row (positive is toward later).
     let fraction: Double
-    let active: Bool
+    var alignment: Alignment = .center
     /// The label `offset` rows from the middle (positive is later, below).
     let label: (Int) -> String
 
     static let rowHeight: CGFloat = 36
+    static let width: CGFloat = 50
     /// Equal-width digits in the system font (whose zero has no slash).
     static let font = Font.system(size: 30, weight: .semibold).monospacedDigit()
 
@@ -301,13 +336,16 @@ struct TimeWheel: View {
                 let distance = abs(position)
                 Text(label(offset))
                     .font(Self.font)
+                    .frame(width: Self.width, alignment: alignment)
                     .opacity(distance <= 1 ? 1 - 0.55 * distance : max(0, 0.45 - 0.27 * (distance - 1)))
                     .scaleEffect(x: 1, y: max(0.5, 1 - 0.18 * distance))
                     // Rows beyond the neighbors bunch up a little, like a drum's curve.
                     .offset(y: CGFloat((position < 0 ? -1 : 1) * (min(distance, 1) + max(distance - 1, 0) * 0.84)) * Self.rowHeight)
             }
         }
-        .frame(width: 58, height: Self.rowHeight * 4.4)
+        .frame(width: Self.width, height: Self.rowHeight * 4.4)
         .clipped()
+        // Follow the finger exactly; never let a surrounding animation cross-fade the digits.
+        .transaction { $0.animation = nil }
     }
 }
