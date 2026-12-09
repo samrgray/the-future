@@ -53,8 +53,13 @@ enum TimeScrubTuning {
 
     /// How much the wheels cling to each value before snapping to the next:
     /// 1 follows the finger evenly; higher holds each value longer, then moves
-    /// quickly through the halfway point.
-    static let wheelDetent: Double = 2.4
+    /// quickly through the change.
+    static let wheelDetent: Double = 4
+    /// How far toward the next value (in rows) the drag must go before the value
+    /// changes: 0.5 is halfway; higher makes each value stickier, so drifting a
+    /// little while turning to the other direction can't change it. Past it,
+    /// the wheel snaps to the new value.
+    static let valueStickiness: Double = 0.8
 }
 
 /// Turns finger movement into an hour and minute. Pure state, no UI, so it
@@ -82,6 +87,9 @@ struct TimeScrubber {
     /// The hour where the current horizontal stretch began, and how far it has gone.
     private var baseHour: Int
     private var hourTravel: Double = 0
+    /// Whole hours moved from `baseHour`; changes only once `hourTravel` passes
+    /// it by `valueStickiness`.
+    private var hourSteps = 0
     private var last: CGPoint
     private var lastTime: TimeInterval
     private var lastMoving: TimeInterval
@@ -92,7 +100,7 @@ struct TimeScrubber {
     private var runSame: CGFloat = 0
     /// Where things stood when the current run began. A switch goes back to
     /// it, so drift during the turn doesn't move the part being left.
-    private var runStart: (hourTravel: Double, minute: Int, pending: CGFloat) = (0, 0, 0)
+    private var runStart: (hourTravel: Double, hourSteps: Int, minute: Int, pending: CGFloat) = (0, 0, 0, 0)
     private var speed: Double = 0
     /// Vertical points not yet turned into a step (up is positive).
     private var pending: CGFloat = 0
@@ -116,7 +124,7 @@ struct TimeScrubber {
     /// How far the hour wheel sits between rows, from -0.5 to 0.5 (positive is
     /// toward later), shaped by `wheelDetent`.
     var hourFraction: Double {
-        axis == .hours ? Self.detent(hourTravel - hourTravel.rounded()) : 0
+        axis == .hours ? Self.detent(hourTravel - Double(hourSteps)) : 0
     }
 
     /// Where the minute wheel's center sits, in minutes, between whole values:
@@ -124,10 +132,11 @@ struct TimeScrubber {
     /// shaped by `wheelDetent`. Can run below 0 or past 59 near the wrap.
     var minutePosition: Double { minutePosition(shaped: true) }
 
-    /// Maps -0.5...0.5 onto itself, flat near 0 and steep near ±0.5.
+    /// Maps a drag of -stickiness...stickiness rows onto -0.5...0.5 of wheel
+    /// turn, flat near 0 and steep near the change.
     private static func detent(_ fraction: Double) -> Double {
         let sign: Double = fraction < 0 ? -1 : 1
-        return sign * 0.5 * pow(min(abs(fraction) * 2, 1), T.wheelDetent)
+        return sign * 0.5 * pow(min(abs(fraction) / T.valueStickiness, 1), T.wheelDetent)
     }
 
     private func minutePosition(shaped: Bool) -> Double {
@@ -181,9 +190,10 @@ struct TimeScrubber {
                 let carried = runOther
                 // Undo whatever the turn itself did to the part being left.
                 hourTravel = runStart.hourTravel
+                hourSteps = runStart.hourSteps
                 minute = runStart.minute
                 pending = runStart.pending
-                hour = ((baseHour + Int(hourTravel.rounded())) % 24 + 24) % 24
+                hour = ((baseHour + hourSteps) % 24 + 24) % 24
                 lock(next)
                 if next == .hours { moveHours(by: carried) } else { moveMinutes(by: carried) }
             } else if current == .hours {
@@ -197,7 +207,7 @@ struct TimeScrubber {
             if stepMinutes != 1, time - lastMoving >= T.fineAfterPause {
                 // Stay on the 5 nearest the center (the chosen minute) and
                 // glide the wheel onto it, rather than picking a minute between.
-                settle = minutePosition(shaped: false) - Double(minute)
+                settle = minutePosition - Double(minute)
                 stepMinutes = 1
                 pending = 0
             }
@@ -215,8 +225,9 @@ struct TimeScrubber {
             } else if point.x > width - T.edgeZone && point.x > startX + tick {
                 hourTravel += T.edgeHoursPerSecond * dt
             }
-            let raw = baseHour + Int(hourTravel.rounded())
-            hour = ((raw % 24) + 24) % 24
+            while hourTravel - Double(hourSteps) > T.valueStickiness { hourSteps += 1 }
+            while hourTravel - Double(hourSteps) < -T.valueStickiness { hourSteps -= 1 }
+            hour = ((baseHour + hourSteps) % 24 + 24) % 24
         }
     }
 
@@ -226,13 +237,14 @@ struct TimeScrubber {
         pending = 0
         baseHour = hour
         hourTravel = 0
+        hourSteps = 0
         startRun()
     }
 
     private mutating func startRun() {
         runOther = 0
         runSame = 0
-        runStart = (hourTravel, minute, pending)
+        runStart = (hourTravel, hourSteps, minute, pending)
     }
 
     private mutating func moveHours(by dx: CGFloat) {
@@ -240,11 +252,11 @@ struct TimeScrubber {
     }
 
     private mutating func moveMinutes(by dy: CGFloat) {
-        // Like the hours, the value changes halfway between rows, so the minute
-        // in the middle is always the one closest to the wheel's center, and
-        // resting into single minutes keeps the one you see there.
+        // Like the hours, the value changes only past `valueStickiness` of a
+        // row, and the wheel (shaped by the same amount) snaps there, so the
+        // minute you see in the middle is the chosen one.
         pending += dy
-        while abs(pending) > stepPoints / 2 {
+        while abs(pending) > stepPoints * CGFloat(T.valueStickiness) {
             let direction = pending > 0 ? 1 : -1
             pending -= CGFloat(direction) * stepPoints
             minute = Self.minute(after: minute, step: stepMinutes, direction: direction)
