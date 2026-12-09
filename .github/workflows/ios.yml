@@ -28,6 +28,8 @@ jobs:
     # Xcode 27 (iOS 27 SDK), which App Store Connect requires from April 2027.
     runs-on: xcode-27
     timeout-minutes: 40
+    outputs:
+      adhoc: ${{ steps.adhoc.outcome }}
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -176,10 +178,6 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/site
-      - name: Publish the install page
-        if: steps.adhoc.outcome == 'success'
-        continue-on-error: true
-        uses: actions/deploy-pages@v4
       - name: Upload to TestFlight
         if: steps.ready.outputs.ok
         run: |
@@ -227,3 +225,12 @@ jobs:
           git add -A
           git commit -qm "Build logs for ${{ github.sha }}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-logs
+
+  # Deploying from inside the build job can’t see that job’s own Pages artifact, so this
+  # small job publishes it once the build job ends.
+  install-page:
+    needs: testflight
+    if: always() && needs.testflight.outputs.adhoc == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/deploy-pages@v4
