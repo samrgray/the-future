@@ -12,9 +12,19 @@ enum TimeScrubTuning {
     /// Only one direction counts at a time: sideways for hours, up and down for
     /// minutes. The first `lockDistance` points of movement pick the direction.
     static let lockDistance: CGFloat = 10
-    /// To switch, the finger has to travel this far in the other direction, net
-    /// of movement in the current one, so a diagonal or a wobble never switches.
-    static let switchDistance: CGFloat = 30
+    /// Two ways to switch between hours and minutes:
+    /// 1. Pause: after the finger rests for `pauseToRepick`, the next
+    ///    `lockDistance` of movement picks the direction afresh.
+    /// 2. A straight run: `switchDistance` points in the other direction, staying
+    ///    within `straightness` (sideways points per point along the run, plus
+    ///    `straightSlack`). Anything more diagonal restarts the run, so
+    ///    diagonals never switch.
+    static let pauseToRepick: TimeInterval = 0.18
+    /// Below this speed (points per second) the finger counts as resting.
+    static let restingSpeed: Double = 15
+    static let switchDistance: CGFloat = 26
+    static let straightness: CGFloat = 0.36  // about 20°
+    static let straightSlack: CGFloat = 5
 
     // MARK: Hours (horizontal)
 
@@ -31,14 +41,13 @@ enum TimeScrubTuning {
 
     /// Step sizes by vertical speed, slowest first. Dragging at least `minSpeed`
     /// points per second moves `minutes` per `points` dragged, snapping to
-    /// multiples of the step. Up is later, down is earlier. Minutes loop within
+    /// multiples of the step. Normal drags move 5 minutes; only a very slow
+    /// drag moves 1. Up is later, down is earlier. Minutes loop within
     /// the hour (:59 wraps to :00) and never change the hour.
     struct Step { let minSpeed: Double; let minutes: Int; let points: CGFloat }
     static let steps: [Step] = [
-        Step(minSpeed: 0, minutes: 1, points: 7),
-        Step(minSpeed: 220, minutes: 5, points: 14),
-        Step(minSpeed: 550, minutes: 10, points: 18),
-        Step(minSpeed: 1000, minutes: 15, points: 22),
+        Step(minSpeed: 0, minutes: 1, points: 8),
+        Step(minSpeed: 70, minutes: 5, points: 14),
     ]
     /// How quickly the measured speed follows the finger (seconds). Higher is
     /// smoother but slower to drop back to one-minute steps when you slow down.
@@ -67,10 +76,14 @@ struct TimeScrubber {
     private var hourTravel: Double = 0
     private var last: CGPoint
     private var lastTime: TimeInterval
-    /// Movement before a direction is picked.
+    /// Movement before a direction is picked (at the start, or after a pause).
     private var unlocked = CGSize.zero
-    /// Net movement in the other direction, toward a switch.
-    private var offAxis: CGFloat = 0
+    private var picking = true
+    /// When the finger last moved faster than resting speed.
+    private var lastMoving: TimeInterval
+    /// The current run toward a switch: along the other direction, and along this one.
+    private var runOther: CGFloat = 0
+    private var runSame: CGFloat = 0
     private var speed: Double = 0
     /// Vertical points not yet turned into a step (up is positive).
     private var pending: CGFloat = 0
@@ -83,6 +96,7 @@ struct TimeScrubber {
         baseHour = hour
         last = point
         lastTime = time
+        lastMoving = time
     }
 
     /// Feeds the finger's position. Call it on every move and on a steady timer
@@ -100,12 +114,20 @@ struct TimeScrubber {
         let instant = Double(abs(dy)) / dt
         speed += (instant - speed) * (1 - exp(-dt / T.speedSmoothing))
 
-        switch axis {
-        case nil:
+        if hypot(dx, dy) / dt > T.restingSpeed {
+            lastMoving = time
+        } else if !picking, time - lastMoving >= T.pauseToRepick {
+            // A pause: the next movement picks the direction afresh.
+            picking = true
+            unlocked = .zero
+        }
+
+        if picking {
             unlocked.width += dx
             unlocked.height += dy
             if hypot(unlocked.width, unlocked.height) >= T.lockDistance {
                 // The movement that picked the direction counts toward it.
+                lastMoving = time
                 if abs(unlocked.width) >= abs(unlocked.height) {
                     lock(.hours)
                     moveHours(by: unlocked.width)
@@ -114,17 +136,18 @@ struct TimeScrubber {
                     moveMinutes(by: unlocked.height)
                 }
             }
-        case .hours?:
-            offAxis = max(0, offAxis + abs(dy) - abs(dx))
-            if offAxis >= T.switchDistance {
-                lock(.minutes)
-            } else {
-                moveHours(by: dx)
+        } else if let current = axis {
+            let (along, other) = current == .hours ? (dx, dy) : (dy, dx)
+            runOther += other
+            runSame += along
+            if abs(runSame) > abs(runOther) * T.straightness + T.straightSlack {
+                runOther = 0
+                runSame = 0
             }
-        case .minutes?:
-            offAxis = max(0, offAxis + abs(dx) - abs(dy))
-            if offAxis >= T.switchDistance {
-                lock(.hours)
+            if abs(runOther) >= T.switchDistance {
+                lock(current == .hours ? .minutes : .hours)
+            } else if current == .hours {
+                moveHours(by: dx)
             } else {
                 moveMinutes(by: dy)
             }
@@ -147,7 +170,9 @@ struct TimeScrubber {
 
     private mutating func lock(_ new: Axis) {
         axis = new
-        offAxis = 0
+        picking = false
+        runOther = 0
+        runSame = 0
         pending = 0
         baseHour = hour
         hourTravel = 0

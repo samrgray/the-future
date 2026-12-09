@@ -197,7 +197,7 @@ struct TimeScrubReadoutView: View {
             if readout.isHint {
                 Text("Hold the time, then drag")
                     .font(.headline)
-                Text("Sideways for the hour, up and down for minutes. Faster drags take bigger steps.")
+                Text("Sideways for the hour, up and down for minutes. Pause or move straight the other way to switch.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -239,7 +239,7 @@ struct TimeScrubReadoutView: View {
     private var status: String {
         switch readout.axis {
         case .hours?: "Hours"
-        case .minutes?: readout.stepMinutes == 1 ? "Minutes, 1 min steps" : "Minutes, \(readout.stepMinutes) min steps"
+        case .minutes?: readout.stepMinutes == 1 ? "Minutes, 1 min steps" : "Minutes, \(readout.stepMinutes) min steps (slow down for 1)"
         case nil: "Drag sideways for hours, up or down for minutes"
         }
     }
