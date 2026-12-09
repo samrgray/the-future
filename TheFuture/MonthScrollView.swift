@@ -136,6 +136,8 @@ struct MonthScrollView: View {
                     .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
                     .scrollPosition(id: $topWeek, anchor: .top)
                     .gesture(pinch)
+                    // Lock vertical scrolling once a drag reads as sideways, and while the menu is out.
+                    .scrollDisabled(menuDragIsHorizontal == true || menuOpen)
                     .refreshable { await store.refresh(force: true) }
                     .onAppear { proxy.scrollTo(todayAnchor, anchor: .top) }
                 }
