@@ -29,7 +29,10 @@ struct WeekSnapBehavior: ScrollTargetBehavior {
 
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
         let start = offset.y
-        let projectedY = context.originalTarget.rect.minY
+        // The proposed target is where momentum would stop. (context.originalTarget is where
+        // the gesture began, not where it would end: reading that was what pulled builds
+        // 139 and 149 back a week and killed long flicks.)
+        let projectedY = target.rect.minY
         let travel = projectedY - start
         let tops = rowTops(from: start)
         guard tops.count > 1, let first = tops.first, let last = tops.last else { return }
