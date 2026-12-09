@@ -24,15 +24,12 @@ jobs:
           api = "https://api.appstoreconnect.apple.com/v1"
           apps = requests.get(f"{api}/apps", params={"filter[bundleId]": "com.samrgray.thefuture"}, headers=h).json()
           app = apps["data"][0]["id"]
-          builds = requests.get(f"{api}/builds", params={"filter[app]": app, "sort": "-uploadedDate", "limit": 10,
-                                "include": "buildBetaDetail"}, headers=h).json()
-          details = {d["id"]: d["attributes"] for d in builds.get("included", []) if d["type"] == "buildBetaDetails"}
-          print("| Build | Uploaded | Processing | Expired | Encryption answered | Internal state |")
-          print("|---|---|---|---|---|---|")
+          builds = requests.get(f"{api}/builds", params={"filter[app]": app, "sort": "-uploadedDate", "limit": 6}, headers=h).json()
+          print("| Build | Uploaded | Processing | Expired | Encryption answered | Internal state | External state |")
+          print("|---|---|---|---|---|---|---|")
           for b in builds["data"]:
               a = b["attributes"]
-              rel = b.get("relationships", {}).get("buildBetaDetail", {}).get("data") or {}
-              d = details.get(rel.get("id"), {})
+              d = requests.get(f"{api}/builds/{b['id']}/buildBetaDetail", headers=h).json().get("data", {}).get("attributes", {})
               print(f"| {a.get('version')} | {a.get('uploadedDate')} | {a.get('processingState')} | {a.get('expired')} | "
-                    f"{a.get('usesNonExemptEncryption')} | {d.get('internalBuildState')} |")
+                    f"{a.get('usesNonExemptEncryption')} | {d.get('internalBuildState')} | {d.get('externalBuildState')} |")
           PY
