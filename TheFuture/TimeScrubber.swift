@@ -43,7 +43,7 @@ enum TimeScrubTuning {
     static let coarsePoints: CGFloat = 14
     /// Resting on a minute for `fineAfterPause` switches to single minutes,
     /// `finePoints` per step, for the rest of the drag.
-    static let fineAfterPause: TimeInterval = 0.3
+    static let fineAfterPause: TimeInterval = 0.7
     static let finePoints: CGFloat = 9
     /// How long the minute wheel takes to spread its 5s apart and fade in the
     /// 1s between them (and the reverse). The wheel keeps its position throughout.
