@@ -49,6 +49,8 @@ extension Color {
 
     /// Background for alternate months, so month boundaries read while scrolling.
     static let alternateMonth = Color.faded(.label, by: 0.955)
+    /// The gap where a new month starts: darker than either month's shade.
+    static let monthGap = Color.faded(.label, by: 0.91)
     static let gridLine = Color.faded(.label, by: 0.85)
     static let dimmedText = Color.faded(.label, by: 0.5)
     /// Side menu background: a step darker (light mode) or lighter (dark mode)

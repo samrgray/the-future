@@ -17,7 +17,8 @@ enum RowMetrics {
 
     /// Extra space above the week holding a month's 1st, where the month's name goes.
     static func monthGap(for rowHeight: CGFloat) -> CGFloat {
-        min(max(rowHeight * 0.35, 22), 48).rounded()
+        // At least tall enough for the month's name, which nearly fills a day's width.
+        min(max(rowHeight * 0.35, 34), 52).rounded()
     }
 }
 
@@ -136,6 +137,16 @@ struct WeekRow: View {
                 }
                 .frame(height: gap + height, alignment: .top)
 
+                // Tint the gap on both sides of the step, so the divide between months is clear.
+                if let c = firstOfMonthCol {
+                    ForEach(0..<7, id: \.self) { i in
+                        Color.monthGap
+                            .frame(width: colWidth, height: gap)
+                            .offset(x: CGFloat(i) * colWidth, y: i < c ? height : 0)
+                            .allowsHitTesting(false)
+                    }
+                }
+
                 Path { p in
                     let c = firstOfMonthCol ?? 0
                     // Top edges: the old month's at 0, the new month's at the gap.
@@ -161,12 +172,14 @@ struct WeekRow: View {
                 .allowsHitTesting(false)
 
                 if let col = firstOfMonthCol {
-                    // Same line as the old month's day numbers beside it.
+                    // Sized so the three letters nearly fill the day's width.
                     Text(day(col).formatted(.dateTime.month(.abbreviated)))
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: (colWidth * 0.42).rounded(), weight: .bold))
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
-                        .frame(width: colWidth, height: RowMetrics.header)
+                        .minimumScaleFactor(0.5)
+                        .frame(width: colWidth - 4, height: gap)
+                        .offset(x: CGFloat(col) * colWidth + 2)
                         .offset(x: CGFloat(col) * colWidth)
                         .allowsHitTesting(false)
                 }
