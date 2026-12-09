@@ -37,6 +37,8 @@ struct MonthScrollView: View {
     @State private var holdEndedAt: Date?
     @State private var rowFrames = RowFrames()
     @State private var viewportFrame: CGRect = .zero
+    /// How much of the bottom of the scroll view sits under the bottom bar.
+    @State private var viewportBottomInset: CGFloat = 0
     @State private var screenHeight: CGFloat = 0
 
     private static let heightKey = "weekRowHeight"
@@ -50,8 +52,9 @@ struct MonthScrollView: View {
         let thisWeek = cal.weekStart(for: Date())
         // About five years either side of today.
         weeks = (-260...260).compactMap { cal.date(byAdding: .day, value: $0 * 7, to: thisWeek) }
-        // Put today's week second from the top, so the week before is in view.
-        todayAnchor = cal.date(byAdding: .day, value: -7, to: thisWeek) ?? thisWeek
+        // Today's week goes at the top. In a month's first week the row starts with the
+        // month's label gap, so the label lands at the top.
+        todayAnchor = thisWeek
         _topWeek = State(initialValue: todayAnchor)
 
         let saved = UserDefaults.standard.double(forKey: Self.heightKey)
@@ -169,6 +172,7 @@ struct MonthScrollView: View {
                     // Snap so a week row's top edge always lands at the top.
                     .coordinateSpace(.named(Self.viewportSpace))
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { viewportFrame = $0 }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.bottom }) { viewportBottomInset = $0 }
                     .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
                     .scrollPosition(id: $topWeek, anchor: .top)
                     .gesture(pinch)
@@ -178,21 +182,32 @@ struct MonthScrollView: View {
                     .onAppear { proxy.scrollTo(todayAnchor, anchor: .top) }
                 }
             }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
+            // The bar with the title and buttons sits at the bottom, within thumb reach.
+            .toolbar(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .bottomBar) {
                     Button {
                         setMenu(open: true)
                     } label: {
                         Image(systemName: "line.3.horizontal")
                     }
                     .accessibilityLabel("Menu")
-                    Button("Today") {
-                        withAnimation(.snappy) { topWeek = todayAnchor }
+
+                    Spacer()
+
+                    Button {
+                        jumpToToday()
+                    } label: {
+                        Text(title)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .fixedSize()
                     }
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                    .accessibilityHint("Jumps to today")
+
+                    Spacer()
+
                     if store.isLoading {
                         ProgressView()
                     }
@@ -239,6 +254,17 @@ struct MonthScrollView: View {
                 }
             }
         }
+    }
+
+    private func jumpToToday() {
+        // Worked out afresh, in case the app has stayed open past midnight.
+        let today = cal.weekStart(for: Date())
+        withAnimation(.snappy) { topWeek = weeks.contains(today) ? today : todayAnchor }
+    }
+
+    /// The height of the grid that isn't hidden behind the bottom bar.
+    private var visibleGridHeight: CGFloat {
+        viewportFrame.height - viewportBottomInset
     }
 
     private var paneShown: Binding<Bool> {
@@ -291,11 +317,11 @@ struct MonthScrollView: View {
     /// exactly fills the grid, with its first week at the top. Closes the pane first,
     /// since the pane would cover half of the month.
     private func fitMonth() {
-        guard let month = mostlyVisibleMonth(), viewportFrame.height > 0 else { return }
+        guard let month = mostlyVisibleMonth(), visibleGridHeight > 0 else { return }
         let first = cal.weekStart(for: month.start)
         let lastDay = cal.date(byAdding: .day, value: -1, to: month.end) ?? month.start
         let weekCount = CGFloat(cal.dayCount(from: first, to: lastDay) / 7 + 1)
-        let available = viewportFrame.height
+        let available = visibleGridHeight
 
         // The month takes its label gap plus one row per week. The gap grows with the row
         // height, so settle the two together.
@@ -320,7 +346,7 @@ struct MonthScrollView: View {
 
     /// The month whose days take up the most of the visible grid.
     private func mostlyVisibleMonth() -> DateInterval? {
-        let viewHeight = viewportFrame.height
+        let viewHeight = visibleGridHeight
         var shares: [Date: CGFloat] = [:]
         for (week, frame) in rowFrames.byWeek {
             let shown = min(frame.maxY, viewHeight) - max(frame.minY, 0)
