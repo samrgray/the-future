@@ -38,10 +38,9 @@ enum TimeScrubTuning {
     static let coarseMinutes = 5
     static let coarsePoints: CGFloat = 14
     /// Resting on a minute for `fineAfterPause` switches to single minutes,
-    /// `finePoints` per step, until the drag speeds past `fineMaxSpeed`.
+    /// `finePoints` per step, for the rest of the drag.
     static let fineAfterPause: TimeInterval = 0.3
     static let finePoints: CGFloat = 9
-    static let fineMaxSpeed: Double = 150
     /// How long the minute wheel takes to spread its 5s apart and fade in the
     /// 1s between them (and the reverse). The wheel keeps its position throughout.
     static let fineTransition: TimeInterval = 0.25
@@ -49,6 +48,13 @@ enum TimeScrubTuning {
     static let restingSpeed: Double = 15
     /// How quickly the measured speed follows the finger (seconds).
     static let speedSmoothing: Double = 0.06
+
+    // MARK: Wheels
+
+    /// How much the wheels cling to each value before snapping to the next:
+    /// 1 follows the finger evenly; higher holds each value longer, then moves
+    /// quickly through the halfway point.
+    static let wheelDetent: Double = 2.4
 }
 
 /// Turns finger movement into an hour and minute. Pure state, no UI, so it
@@ -84,6 +90,9 @@ struct TimeScrubber {
     /// The current run toward a switch: along the other direction, and along this one.
     private var runOther: CGFloat = 0
     private var runSame: CGFloat = 0
+    /// Where things stood when the current run began. A switch goes back to
+    /// it, so drift during the turn doesn't move the part being left.
+    private var runStart: (hourTravel: Double, minute: Int, pending: CGFloat) = (0, 0, 0)
     private var speed: Double = 0
     /// Vertical points not yet turned into a step (up is positive).
     private var pending: CGFloat = 0
@@ -99,17 +108,27 @@ struct TimeScrubber {
         lastMoving = time
     }
 
-    /// How far the hour wheel sits between rows, from -0.5 to 0.5 (positive is toward later).
+    /// How far the hour wheel sits between rows, from -0.5 to 0.5 (positive is
+    /// toward later), shaped by `wheelDetent`.
     var hourFraction: Double {
-        axis == .hours ? hourTravel - hourTravel.rounded() : 0
+        axis == .hours ? Self.detent(hourTravel - hourTravel.rounded()) : 0
     }
 
     /// Where the minute wheel's center sits, in minutes, between whole values:
-    /// the chosen minute plus how far the drag has gone toward the next one.
-    /// Can run below 0 or past 59 near the wrap.
-    var minutePosition: Double {
+    /// the chosen minute plus how far the drag has gone toward the next one,
+    /// shaped by `wheelDetent`. Can run below 0 or past 59 near the wrap.
+    var minutePosition: Double { minutePosition(shaped: true) }
+
+    /// Maps -0.5...0.5 onto itself, flat near 0 and steep near ±0.5.
+    private static func detent(_ fraction: Double) -> Double {
+        let sign: Double = fraction < 0 ? -1 : 1
+        return sign * 0.5 * pow(min(abs(fraction) * 2, 1), T.wheelDetent)
+    }
+
+    private func minutePosition(shaped: Bool) -> Double {
         guard axis == .minutes else { return Double(minute) + settle }
-        let fraction = Double(pending / stepPoints)
+        let raw = Double(pending / stepPoints)
+        let fraction = shaped ? Self.detent(raw) : raw
         let direction = fraction >= 0 ? 1 : -1
         let neighbor = Self.minute(after: minute, step: stepMinutes, direction: direction)
         let gap = Double(((neighbor - minute) * direction + 60) % 60)
@@ -150,12 +169,16 @@ struct TimeScrubber {
             runOther += other
             runSame += along
             if abs(runSame) > abs(runOther) * T.straightness + T.straightSlack {
-                runOther = 0
-                runSame = 0
+                startRun()
             }
             if abs(runOther) >= T.switchDistance {
                 let next: Axis = current == .hours ? .minutes : .hours
                 let carried = runOther
+                // Undo whatever the turn itself did to the part being left.
+                hourTravel = runStart.hourTravel
+                minute = runStart.minute
+                pending = runStart.pending
+                hour = ((baseHour + Int(hourTravel.rounded())) % 24 + 24) % 24
                 lock(next)
                 if next == .hours { moveHours(by: carried) } else { moveMinutes(by: carried) }
             } else if current == .hours {
@@ -169,11 +192,9 @@ struct TimeScrubber {
             if stepMinutes != 1, time - lastMoving >= T.fineAfterPause {
                 // Stay on the 5 nearest the center (the chosen minute) and
                 // glide the wheel onto it, rather than picking a minute between.
-                settle = minutePosition - Double(minute)
+                settle = minutePosition(shaped: false) - Double(minute)
                 stepMinutes = 1
                 pending = 0
-            } else if stepMinutes == 1, speed > T.fineMaxSpeed {
-                setStep(T.coarseMinutes)
             }
         }
         let target: Double = stepMinutes == 1 ? 1 : 0
@@ -194,26 +215,19 @@ struct TimeScrubber {
         }
     }
 
-    /// Changes the step without moving the wheel: the minute becomes the one
-    /// nearest the wheel's current center (any minute for 1s, a multiple of 5
-    /// for 5s), and what's left over stays as drag in progress.
-    private mutating func setStep(_ step: Int) {
-        let center = minutePosition
-        settle = 0
-        stepMinutes = step
-        let nearest = (center / Double(step)).rounded() * Double(step)
-        minute = ((Int(nearest) % 60) + 60) % 60
-        pending = CGFloat((center - nearest) / Double(step)) * stepPoints
-    }
-
+    /// Once in single minutes, a drag stays there, even across switches to hours and back.
     private mutating func lock(_ new: Axis) {
         axis = new
-        runOther = 0
-        runSame = 0
         pending = 0
         baseHour = hour
         hourTravel = 0
-        stepMinutes = T.coarseMinutes
+        startRun()
+    }
+
+    private mutating func startRun() {
+        runOther = 0
+        runSame = 0
+        runStart = (hourTravel, minute, pending)
     }
 
     private mutating func moveHours(by dx: CGFloat) {

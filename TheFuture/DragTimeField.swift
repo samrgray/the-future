@@ -308,20 +308,13 @@ struct TimeScrubReadoutView: View {
             HourWheel(rows: (-4...4).map { (offset: Int) -> TimeWheel.Row in
                 let h = ((hour + offset) % 24 + 24) % 24
                 return TimeWheel.Row(id: offset, label: String(h % 12 == 0 ? 12 : h % 12),
-                                     position: Double(offset) - readout.hourFraction)
+                                     position: Double(offset) - readout.hourFraction,
+                                     caption: h < 12 ? cal.amSymbol : cal.pmSymbol)
             })
             Text(":")
                 .font(TimeWheel.font)
                 .padding(.bottom, 4)
             TimeWheel(rows: minuteRows)
-            // As wide as the wider of AM and PM, so switching doesn't shift the wheels.
-            ZStack(alignment: .leading) {
-                Text(cal.amSymbol).hidden()
-                Text(cal.pmSymbol).hidden()
-                Text(hour < 12 ? cal.amSymbol : cal.pmSymbol)
-            }
-            .font(.system(size: 22, weight: .semibold))
-            .padding(.leading, 8)
         }
         .background(
             RoundedRectangle(cornerRadius: 8)
@@ -333,13 +326,13 @@ struct TimeScrubReadoutView: View {
 
 /// The hours as a sideways strip, matching the sideways drag: the chosen hour
 /// sits just left of the colon, earlier hours fade out to the left, and later
-/// ones fade out fast to the right so they're gone before the minutes.
+/// ones fade out fast to the right so they're gone before the minutes. Each
+/// hour carries its own small AM or PM underneath.
 struct HourWheel: View {
     let rows: [TimeWheel.Row]
 
-    /// Width per hour; each label is right-aligned in it (no leading zero, but
-    /// two digits' room), so the last digit stays put beside the colon.
-    static let columnWidth: CGFloat = 46
+    /// Width per hour; labels are centered in it, so the hours are evenly spaced.
+    static let columnWidth: CGFloat = 40
     /// Columns shown to the left of the chosen hour, fading out.
     static let leftColumns: Double = 2.2
     /// Columns to the right of the chosen hour at which a label is fully gone.
@@ -354,7 +347,18 @@ struct HourWheel: View {
                 let x = Self.laterOnLeft ? -row.position : row.position
                 Text(row.label)
                     .font(TimeWheel.font)
-                    .frame(width: Self.columnWidth, alignment: .trailing)
+                    .frame(width: Self.columnWidth)
+                    .overlay(alignment: .bottom) {
+                        if let caption = row.caption {
+                            // Below the digits without taking layout room, so
+                            // the digits stay level with the minutes.
+                            Text(caption)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+                                .offset(y: 15)
+                        }
+                    }
                     .opacity(x >= 0
                              ? max(0, 1 - x / Self.rightFadeColumns)
                              : max(0, 1 + x / Self.leftColumns))
@@ -362,7 +366,7 @@ struct HourWheel: View {
                     .offset(x: CGFloat(x) * Self.columnWidth)
             }
         }
-        .frame(width: Self.columnWidth * 3, height: TimeWheel.rowHeight, alignment: .trailing)
+        .frame(width: Self.columnWidth * 3.2, height: TimeWheel.rowHeight, alignment: .trailing)
         .transaction { $0.animation = nil }
     }
 }
@@ -378,6 +382,8 @@ struct TimeWheel: View {
         let position: Double
         /// Extra fade on top of the drum's own, for minutes fading in and out.
         var visibility: Double = 1
+        /// Small text under the label, for AM or PM on each hour.
+        var caption: String? = nil
     }
 
     let rows: [Row]
