@@ -396,13 +396,19 @@ struct MonthScrollView: View {
         let weekCount = CGFloat(cal.dayCount(from: first, to: lastDay) / 7 + 1)
         let available = visibleGridHeight
 
-        // The month takes its label gap plus one row per week, so its last week's bottom
+        // When the month ends mid-week, its last row also holds the next month's first
+        // days, which sit a label gap lower. Count that gap too, so those days show in full
+        // above the bar, with the gap visible below this month's last days.
+        let lastWeekDay = cal.date(byAdding: .day, value: 6, to: cal.weekStart(for: lastDay)) ?? lastDay
+        let gapCount: CGFloat = cal.isDate(lastWeekDay, equalTo: lastDay, toGranularity: .day) ? 1 : 2
+
+        // The month takes its label gap(s) plus one row per week, so the last row's bottom
         // meets the bar. The gap depends on the row height, so find the gap size that
         // agrees with the row height it leaves.
-        var height = (available - RowMetrics.monthGap(for: available / weekCount)) / weekCount
+        var height = (available - gapCount * RowMetrics.monthGap(for: available / weekCount)) / weekCount
         // The gap is a whole number of points, so try each size.
-        if let gap = (0...200).map(CGFloat.init).first(where: { RowMetrics.monthGap(for: (available - $0) / weekCount) == $0 }) {
-            height = (available - gap) / weekCount
+        if let gap = (0...200).map(CGFloat.init).first(where: { RowMetrics.monthGap(for: (available - gapCount * $0) / weekCount) == $0 }) {
+            height = (available - gapCount * gap) / weekCount
         }
         height = min(max(height, RowMetrics.minRowHeight), RowMetrics.maxRowHeight)
 
