@@ -305,13 +305,11 @@ struct TimeScrubReadoutView: View {
 
     private var wheels: some View {
         HStack(spacing: 0) {
-            // No leading zero, but right-aligned in a two-digit space, so the
-            // last digit stays put beside the colon.
-            TimeWheel(rows: (-3...3).map { (offset: Int) -> TimeWheel.Row in
+            HourWheel(rows: (-4...4).map { (offset: Int) -> TimeWheel.Row in
                 let h = ((hour + offset) % 24 + 24) % 24
                 return TimeWheel.Row(id: offset, label: String(h % 12 == 0 ? 12 : h % 12),
                                      position: Double(offset) - readout.hourFraction)
-            }, alignment: .trailing)
+            })
             Text(":")
                 .font(TimeWheel.font)
                 .padding(.bottom, 4)
@@ -330,6 +328,42 @@ struct TimeScrubReadoutView: View {
                 .fill(Color(.tertiarySystemFill))
                 .frame(height: TimeWheel.rowHeight)
         )
+    }
+}
+
+/// The hours as a sideways strip, matching the sideways drag: the chosen hour
+/// sits just left of the colon, earlier hours fade out to the left, and later
+/// ones fade out fast to the right so they're gone before the minutes.
+struct HourWheel: View {
+    let rows: [TimeWheel.Row]
+
+    /// Width per hour; each label is right-aligned in it (no leading zero, but
+    /// two digits' room), so the last digit stays put beside the colon.
+    static let columnWidth: CGFloat = 46
+    /// Columns shown to the left of the chosen hour, fading out.
+    static let leftColumns: Double = 2.2
+    /// Columns to the right of the chosen hour at which a label is fully gone.
+    static let rightFadeColumns: Double = 0.55
+    /// true puts later hours on the left, so the strip moves with the finger
+    /// (like the minutes) instead of the way a timeline reads.
+    static let laterOnLeft = false
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            ForEach(rows) { row in
+                let x = Self.laterOnLeft ? -row.position : row.position
+                Text(row.label)
+                    .font(TimeWheel.font)
+                    .frame(width: Self.columnWidth, alignment: .trailing)
+                    .opacity(x >= 0
+                             ? max(0, 1 - x / Self.rightFadeColumns)
+                             : max(0, 1 + x / Self.leftColumns))
+                    .scaleEffect(x: max(0.6, 1 - 0.15 * abs(x)), y: 1, anchor: .trailing)
+                    .offset(x: CGFloat(x) * Self.columnWidth)
+            }
+        }
+        .frame(width: Self.columnWidth * 3, height: TimeWheel.rowHeight, alignment: .trailing)
+        .transaction { $0.animation = nil }
     }
 }
 

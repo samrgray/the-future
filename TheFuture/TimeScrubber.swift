@@ -21,9 +21,10 @@ enum TimeScrubTuning {
 
     // MARK: Hours (horizontal)
 
-    /// Hour ticks across the full screen width; the hour moves one tick at a
-    /// time from where it was, so nothing jumps when drag mode starts.
-    static let hoursAcrossScreen: Double = 24
+    /// Hours per full screen width of drag (about 10pt per hour on most
+    /// iPhones); the hour moves from where it was, so nothing jumps when drag
+    /// mode starts.
+    static let hoursAcrossScreen: Double = 40
     /// Holding the finger this close to a screen edge keeps moving the hour that
     /// way. Hours loop (11 PM wraps to midnight and back), so every hour is
     /// reachable from any press point.
@@ -68,6 +69,9 @@ struct TimeScrubber {
     private(set) var stepMinutes = T.coarseMinutes
     /// 0 shows only 5s on the minute wheel, 1 shows every minute; eases between.
     private(set) var fineness: Double = 0
+    /// Minutes the wheel still has to glide to center the chosen minute after
+    /// resting into single minutes; eases to 0.
+    private var settle: Double = 0
 
     /// The hour where the current horizontal stretch began, and how far it has gone.
     private var baseHour: Int
@@ -104,12 +108,12 @@ struct TimeScrubber {
     /// the chosen minute plus how far the drag has gone toward the next one.
     /// Can run below 0 or past 59 near the wrap.
     var minutePosition: Double {
-        guard axis == .minutes else { return Double(minute) }
+        guard axis == .minutes else { return Double(minute) + settle }
         let fraction = Double(pending / stepPoints)
         let direction = fraction >= 0 ? 1 : -1
         let neighbor = Self.minute(after: minute, step: stepMinutes, direction: direction)
         let gap = Double(((neighbor - minute) * direction + 60) % 60)
-        return Double(minute) + fraction * (gap == 0 ? 60 : gap)
+        return Double(minute) + fraction * (gap == 0 ? 60 : gap) + settle
     }
 
     private var stepPoints: CGFloat { stepMinutes == 1 ? T.finePoints : T.coarsePoints }
@@ -163,7 +167,11 @@ struct TimeScrubber {
 
         if axis == .minutes {
             if stepMinutes != 1, time - lastMoving >= T.fineAfterPause {
-                setStep(1)
+                // Stay on the 5 nearest the center (the chosen minute) and
+                // glide the wheel onto it, rather than picking a minute between.
+                settle = minutePosition - Double(minute)
+                stepMinutes = 1
+                pending = 0
             } else if stepMinutes == 1, speed > T.fineMaxSpeed {
                 setStep(T.coarseMinutes)
             }
@@ -171,6 +179,7 @@ struct TimeScrubber {
         let target: Double = stepMinutes == 1 ? 1 : 0
         let change = dt / T.fineTransition
         fineness = target > fineness ? min(target, fineness + change) : max(target, fineness - change)
+        settle *= max(0, 1 - dt / (T.fineTransition / 3))
 
         if axis == .hours {
             // Holding near an edge keeps going, whether or not the finger moves.
@@ -190,6 +199,7 @@ struct TimeScrubber {
     /// for 5s), and what's left over stays as drag in progress.
     private mutating func setStep(_ step: Int) {
         let center = minutePosition
+        settle = 0
         stepMinutes = step
         let nearest = (center / Double(step)).rounded() * Double(step)
         minute = ((Int(nearest) % 60) + 60) % 60
