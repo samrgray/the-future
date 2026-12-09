@@ -33,6 +33,9 @@ struct Recurrence: Equatable {
     var weekdays: Set<Int> = []
     /// Monthly only: “on the second Tuesday” rather than “on the 14th”.
     var monthlyByWeekday = false
+    /// Monthly, when not by weekday: days of the month, 1…31. Empty means the
+    /// start date's day. Months without a chosen day (the 31st in April) skip it.
+    var monthDays: Set<Int> = []
     var end: End = .never
 
     static let weekdayCodes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
@@ -88,6 +91,8 @@ struct Recurrence: Equatable {
         case .monthly where monthlyByWeekday:
             let (ordinal, weekday) = Self.weekdayOrdinal(of: start, calendar: cal)
             parts.append("BYDAY=\(ordinal)\(Self.weekdayCodes[weekday - 1])")
+        case .monthly where !monthDays.isEmpty:
+            parts.append("BYMONTHDAY=" + monthDays.sorted().map(String.init).joined(separator: ","))
         default:
             break
         }
@@ -184,7 +189,13 @@ extension Recurrence {
                 guard byDay == "\(ordinal)\(Self.weekdayCodes[weekday - 1])" else { return nil }
                 monthlyByWeekday = true
             } else if let byMonthDay = fields.removeValue(forKey: "BYMONTHDAY") {
-                guard Int(byMonthDay) == startDay else { return nil }
+                var days: Set<Int> = []
+                for value in byMonthDay.split(separator: ",") {
+                    // Negative days count from the month's end, which the editor can't show.
+                    guard let day = Int(value), (1...31).contains(day) else { return nil }
+                    days.insert(day)
+                }
+                monthDays = days == [startDay] ? [] : days
             }
         case .yearly:
             if let byMonth = fields.removeValue(forKey: "BYMONTH") {
@@ -232,21 +243,26 @@ extension Recurrence {
                 text += " on " + ListFormatter.localizedString(byJoining: days.map { cal.weekdaySymbols[$0 - 1] })
             }
         case .monthly:
-            text += " " + monthlyDescription(start: start, byWeekday: monthlyByWeekday, calendar: cal)
+            text += " " + monthlyDescription(start: start, calendar: cal)
         case .daily, .yearly:
             break
         }
         return text
     }
 
-    /// “on day 14” or “on the second Tuesday”.
-    func monthlyDescription(start: Date, byWeekday: Bool, calendar cal: Calendar = .current) -> String {
-        if byWeekday {
-            let (ordinal, weekday) = Self.weekdayOrdinal(of: start, calendar: cal)
-            let names = [1: "first", 2: "second", 3: "third", 4: "fourth", -1: "last"]
-            return "on the \(names[ordinal] ?? "") \(cal.weekdaySymbols[weekday - 1])"
-        }
-        return "on day \(cal.component(.day, from: start))"
+    /// “on day 14”, “on days 1 and 15” or “on the second Tuesday”.
+    func monthlyDescription(start: Date, calendar cal: Calendar = .current) -> String {
+        if monthlyByWeekday { return Self.weekdayOrdinalDescription(of: start, calendar: cal) }
+        let days = monthDays.isEmpty ? [cal.component(.day, from: start)] : monthDays.sorted()
+        if days.count == 1 { return "on day \(days[0])" }
+        return "on days " + ListFormatter.localizedString(byJoining: days.map(String.init))
+    }
+
+    /// “on the second Tuesday”.
+    static func weekdayOrdinalDescription(of start: Date, calendar cal: Calendar = .current) -> String {
+        let (ordinal, weekday) = weekdayOrdinal(of: start, calendar: cal)
+        let names = [1: "first", 2: "second", 3: "third", 4: "fourth", -1: "last"]
+        return "on the \(names[ordinal] ?? "") \(cal.weekdaySymbols[weekday - 1])"
     }
 
     var endSummary: String {

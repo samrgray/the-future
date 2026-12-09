@@ -86,6 +86,7 @@ struct CustomRepeatView: View {
                         r.frequency = frequency
                         r.weekdays = []
                         r.monthlyByWeekday = false
+                        r.monthDays = []
                         rule.wrappedValue = r
                     }
                 )) {
@@ -124,11 +125,36 @@ struct CustomRepeatView: View {
             case .monthly:
                 Section {
                     Picker("Repeat", selection: rule.monthlyByWeekday) {
-                        Text("Each month " + rule.wrappedValue.monthlyDescription(start: start, byWeekday: false)).tag(false)
-                        Text("Each month " + rule.wrappedValue.monthlyDescription(start: start, byWeekday: true)).tag(true)
+                        Text("On Days of the Month").tag(false)
+                        Text("Each month " + Recurrence.weekdayOrdinalDescription(of: start)).tag(true)
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
+                }
+                if !rule.wrappedValue.monthlyByWeekday {
+                    Section {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                            ForEach(1...31, id: \.self) { day in
+                                let on = selectedMonthDays.contains(day)
+                                Button {
+                                    toggleMonthDay(day)
+                                } label: {
+                                    Text("\(day)")
+                                        .font(.body.monospacedDigit())
+                                        .frame(maxWidth: .infinity, minHeight: 40)
+                                        .foregroundStyle(on ? Color.white : Color.primary)
+                                        .background(on ? Color.accentColor : Color.clear, in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(on ? .isSelected : [])
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    } footer: {
+                        if selectedMonthDays.contains(where: { $0 > 28 }) {
+                            Text("Months without a chosen day skip it.")
+                        }
+                    }
                 }
             case .daily, .yearly:
                 EmptyView()
@@ -149,6 +175,22 @@ struct CustomRepeatView: View {
     private var selectedWeekdays: Set<Int> {
         let days = rule.wrappedValue.weekdays
         return days.isEmpty ? [cal.component(.weekday, from: start)] : days
+    }
+
+    private var selectedMonthDays: Set<Int> {
+        let days = rule.wrappedValue.monthDays
+        return days.isEmpty ? [cal.component(.day, from: start)] : days
+    }
+
+    private func toggleMonthDay(_ day: Int) {
+        var days = selectedMonthDays
+        if days.contains(day) {
+            guard days.count > 1 else { return }
+            days.remove(day)
+        } else {
+            days.insert(day)
+        }
+        rule.wrappedValue.monthDays = days
     }
 
     private func toggle(_ weekday: Int) {
