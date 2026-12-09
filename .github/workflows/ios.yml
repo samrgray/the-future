@@ -170,6 +170,7 @@ jobs:
           <p class="msg">$MSG</p>
           </body></html>
           HTML
+          echo "Ad hoc build $BUILD: install from https://samrgray.github.io/the-future/" >> "$GITHUB_STEP_SUMMARY"
       - name: Package the install page
         if: steps.adhoc.outcome == 'success'
         uses: actions/upload-pages-artifact@v3
