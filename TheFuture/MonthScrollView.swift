@@ -36,6 +36,7 @@ struct MonthScrollView: View {
     @State private var holding = false
     @State private var holdEndedAt: Date?
     @State private var rowFrames = RowFrames()
+    @State private var scrollOffset = ScrollOffset()
     @State private var viewportFrame: CGRect = .zero
     /// How much of the bottom of the scroll view sits under the bottom bar.
     @State private var viewportBottomInset: CGFloat = 0
@@ -169,11 +170,20 @@ struct MonthScrollView: View {
                         }
                         .scrollTargetLayout()
                     }
-                    // Snap so a week row's top edge always lands at the top.
                     .coordinateSpace(.named(Self.viewportSpace))
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { viewportFrame = $0 }
                     .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.bottom }) { viewportBottomInset = $0 }
-                    .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
+                    // Snap so a week row's top edge always lands at the top, and a short flick moves about a week.
+                    .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, y in
+                        scrollOffset.y = y
+                    }
+                    .scrollTargetBehavior(WeekSnapBehavior(
+                        offset: scrollOffset,
+                        rowFrames: rowFrames,
+                        weeks: weeks,
+                        rowHeight: rowHeight,
+                        monthGap: RowMetrics.monthGap(for: rowHeight)
+                    ))
                     .scrollPosition(id: $topWeek, anchor: .top)
                     .gesture(pinch)
                     // Lock vertical scrolling once a drag reads as sideways, and while the menu is out.
