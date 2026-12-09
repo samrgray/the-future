@@ -11,6 +11,11 @@ enum PaneContent: Equatable {
     case day(Date)
 }
 
+enum BottomBarSettings {
+    /// Whether the bottom bar shows a + button for a new event.
+    static let showNewEventButtonKey = "showNewEventButton"
+}
+
 /// Where each laid-out week row sits in the scroll view's visible area. A reference
 /// type, so updating it while scrolling doesn't redraw the month.
 final class RowFrames {
@@ -42,6 +47,7 @@ struct MonthScrollView: View {
     @State private var viewportBottomInset: CGFloat = 0
     @State private var scrollProxy: ScrollViewProxy?
     @State private var screenHeight: CGFloat = 0
+    @AppStorage(BottomBarSettings.showNewEventButtonKey) private var showNewEventButton = true
 
     private static let heightKey = "weekRowHeight"
     private static let viewportSpace = "monthViewport"
@@ -266,13 +272,15 @@ struct MonthScrollView: View {
                 Image(systemName: "rectangle.expand.vertical")
             }
             .accessibilityLabel("Fit month to screen")
-            Button {
-                startNewEvent()
-            } label: {
-                Image(systemName: "plus")
+            if showNewEventButton {
+                Button {
+                    startNewEvent()
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("New event")
+                .disabled(store.defaultCalendarID == nil)
             }
-            .accessibilityLabel("New event")
-            .disabled(store.defaultCalendarID == nil)
         }
         .font(.system(size: 19, weight: .medium))
         .padding(.horizontal, 20)

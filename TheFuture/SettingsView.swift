@@ -7,6 +7,7 @@ struct SettingsView: View {
     var onClose: () -> Void = {}
     @State private var syncing = false
     @AppStorage(RowMetrics.eventFontKey) private var eventFont = RowMetrics.defaultEventFont
+    @AppStorage(BottomBarSettings.showNewEventButtonKey) private var showNewEventButton = true
 
     var body: some View {
         NavigationStack {
@@ -28,6 +29,7 @@ struct SettingsView: View {
 
                         sectionLabel("Month view")
                         eventFontRow
+                        newEventButtonRow
 
                         sectionLabel("Calendars")
                         ForEach(store.calendars) { calendar in
@@ -154,6 +156,26 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 36)
+    }
+
+    /// Whether the bottom bar has a + button. Holding a day starts a new event either way.
+    private var newEventButtonRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "plus.rectangle")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 24)
+            Text("Show + button")
+                .font(.system(size: 15))
+            Spacer(minLength: 0)
+            Toggle("Show + button", isOn: $showNewEventButton)
+                .labelsHidden()
+                .tint(Color.accentColor)
+                .scaleEffect(0.8, anchor: .trailing)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 36)
+        .accessibilityElement(children: .combine)
     }
 
     private func fontStepButton(_ icon: String, by step: Double) -> some View {
