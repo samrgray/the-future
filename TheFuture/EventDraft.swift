@@ -10,6 +10,8 @@ struct EventDraft: Equatable {
     var calendarID: String
     var location: String
     var notes: String
+    /// New events only. Existing series keep the rule they have in Google.
+    var recurrence: Recurrence? = nil
 
     private static var cal: Calendar { Calendar.current }
 
@@ -68,6 +70,9 @@ struct EventDraft: Equatable {
             end = end.addingTimeInterval(newStart.timeIntervalSince(start))
             start = newStart
         }
+        if case .onDate(let last)? = recurrence?.end, last < cal.startOfDay(for: start) {
+            recurrence?.end = .onDate(cal.startOfDay(for: start))
+        }
     }
 
     mutating func setAllDay(_ allDay: Bool) {
@@ -101,6 +106,10 @@ struct EventDraft: Equatable {
                 : end
             body["start"] = time(start, clearingOthers: patching)
             body["end"] = time(exclusiveEnd, clearingOthers: patching)
+        }
+
+        if !patching, let recurrence {
+            body["recurrence"] = [recurrence.rule(start: start, isAllDay: isAllDay, calendar: Self.cal)]
         }
 
         return (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{}".utf8)

@@ -1,0 +1,221 @@
+import SwiftUI
+
+/// The Repeat screen: Never, the common choices, or Custom.
+struct RepeatOptionsView: View {
+    @Binding var recurrence: Recurrence?
+    let start: Date
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                row("Never", selected: recurrence == nil) {
+                    recurrence = nil
+                }
+                ForEach(Recurrence.Preset.allCases) { preset in
+                    row(preset.title, selected: recurrence != nil && recurrence?.preset == preset) {
+                        var chosen = preset.recurrence
+                        chosen.end = recurrence?.end ?? .never
+                        recurrence = chosen
+                    }
+                }
+            }
+            Section {
+                NavigationLink {
+                    CustomRepeatView(recurrence: $recurrence, start: start)
+                } label: {
+                    HStack {
+                        Text("Custom")
+                        Spacer()
+                        if let recurrence, recurrence.preset == nil {
+                            Text(recurrence.summary(start: start))
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Repeat")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            dismiss()
+        } label: {
+            HStack {
+                Text(title).foregroundStyle(.primary)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                }
+            }
+        }
+    }
+}
+
+/// Frequency, interval, and which days.
+struct CustomRepeatView: View {
+    @Binding var recurrence: Recurrence?
+    let start: Date
+
+    private var cal: Calendar { Calendar.current }
+
+    private var rule: Binding<Recurrence> {
+        Binding(
+            get: { recurrence ?? Recurrence(frequency: .daily) },
+            set: { recurrence = $0 }
+        )
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Frequency", selection: Binding(
+                    get: { rule.wrappedValue.frequency },
+                    set: { frequency in
+                        var r = rule.wrappedValue
+                        guard r.frequency != frequency else { return }
+                        r.frequency = frequency
+                        r.weekdays = []
+                        r.monthlyByWeekday = false
+                        rule.wrappedValue = r
+                    }
+                )) {
+                    Text("Daily").tag(Recurrence.Frequency.daily)
+                    Text("Weekly").tag(Recurrence.Frequency.weekly)
+                    Text("Monthly").tag(Recurrence.Frequency.monthly)
+                    Text("Yearly").tag(Recurrence.Frequency.yearly)
+                }
+                Stepper(value: rule.interval, in: 1...99) {
+                    let r = rule.wrappedValue
+                    Text(r.interval == 1
+                         ? "Every \(r.frequency.unit(plural: false))"
+                         : "Every \(r.interval) \(r.frequency.unit(plural: true))")
+                }
+            } footer: {
+                Text(rule.wrappedValue.summary(start: start) + ".")
+            }
+
+            switch rule.wrappedValue.frequency {
+            case .weekly:
+                Section("On") {
+                    ForEach(orderedWeekdays, id: \.self) { weekday in
+                        Button {
+                            toggle(weekday)
+                        } label: {
+                            HStack {
+                                Text(cal.weekdaySymbols[weekday - 1]).foregroundStyle(.primary)
+                                Spacer()
+                                if selectedWeekdays.contains(weekday) {
+                                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                                }
+                            }
+                        }
+                    }
+                }
+            case .monthly:
+                Section {
+                    Picker("Repeat", selection: rule.monthlyByWeekday) {
+                        Text("Each month " + rule.wrappedValue.monthlyDescription(start: start, byWeekday: false)).tag(false)
+                        Text("Each month " + rule.wrappedValue.monthlyDescription(start: start, byWeekday: true)).tag(true)
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
+            case .daily, .yearly:
+                EmptyView()
+            }
+        }
+        .navigationTitle("Custom")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if recurrence == nil { recurrence = Recurrence(frequency: .daily) }
+        }
+    }
+
+    /// Starting from the locale's first day of the week.
+    private var orderedWeekdays: [Int] {
+        (0..<7).map { (cal.firstWeekday - 1 + $0) % 7 + 1 }
+    }
+
+    private var selectedWeekdays: Set<Int> {
+        let days = rule.wrappedValue.weekdays
+        return days.isEmpty ? [cal.component(.weekday, from: start)] : days
+    }
+
+    private func toggle(_ weekday: Int) {
+        var days = selectedWeekdays
+        if days.contains(weekday) {
+            guard days.count > 1 else { return }
+            days.remove(weekday)
+        } else {
+            days.insert(weekday)
+        }
+        rule.wrappedValue.weekdays = days
+    }
+}
+
+/// End Repeat: never, on a date, or after a number of times.
+struct EndRepeatRows: View {
+    @Binding var recurrence: Recurrence
+    let start: Date
+
+    private enum Kind: Hashable { case never, onDate, afterCount }
+
+    private var kind: Binding<Kind> {
+        Binding(
+            get: {
+                switch recurrence.end {
+                case .never: .never
+                case .onDate: .onDate
+                case .afterCount: .afterCount
+                }
+            },
+            set: { kind in
+                switch kind {
+                case .never: recurrence.end = .never
+                case .onDate: recurrence.end = .onDate(defaultEndDate)
+                case .afterCount: recurrence.end = .afterCount(10)
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        Picker("End Repeat", selection: kind) {
+            Text("Never").tag(Kind.never)
+            Text("On Date").tag(Kind.onDate)
+            Text("After").tag(Kind.afterCount)
+        }
+        switch recurrence.end {
+        case .never:
+            EmptyView()
+        case .onDate(let day):
+            DatePicker(
+                "End Date",
+                selection: Binding(get: { day }, set: { recurrence.end = .onDate($0) }),
+                in: Calendar.current.startOfDay(for: start)...,
+                displayedComponents: [.date]
+            )
+        case .afterCount(let count):
+            Stepper(value: Binding(get: { count }, set: { recurrence.end = .afterCount($0) }), in: 1...999) {
+                Text(count == 1 ? "1 time" : "\(count) times")
+            }
+        }
+    }
+
+    /// A guess at a useful default, scaled to how often it repeats.
+    private var defaultEndDate: Date {
+        let cal = Calendar.current
+        let (component, value): (Calendar.Component, Int) = switch recurrence.frequency {
+        case .daily, .weekly: (.month, 3)
+        case .monthly: (.year, 1)
+        case .yearly: (.year, 5)
+        }
+        return cal.date(byAdding: component, value: value * recurrence.interval, to: cal.startOfDay(for: start)) ?? start
+    }
+}

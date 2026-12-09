@@ -72,6 +72,19 @@ struct EventEditorView: View {
                     )
                 }
 
+                if !isEditing {
+                    Section {
+                        NavigationLink {
+                            RepeatOptionsView(recurrence: $draft.recurrence, start: draft.start)
+                        } label: {
+                            LabeledContent("Repeat", value: draft.recurrence?.summary(start: draft.start) ?? "Never")
+                        }
+                        if let recurrence = Binding($draft.recurrence) {
+                            EndRepeatRows(recurrence: recurrence, start: draft.start)
+                        }
+                    }
+                }
+
                 Section {
                     Picker("Calendar", selection: $draft.calendarID) {
                         ForEach(store.writableCalendars) { calendar in

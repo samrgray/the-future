@@ -99,6 +99,11 @@ final class EventStore: ObservableObject {
     func save(_ draft: EventDraft, original: CalendarEvent?, originalDraft: EventDraft?) async throws -> CalendarEvent {
         guard let original, let originalDraft else {
             let created = try await api.insert(calendarID: draft.calendarID, body: draft.payload(comparedTo: nil), palette: palette)
+            if draft.recurrence != nil {
+                // Google returns the series, not its occurrences, so fetch those.
+                await reloadVisible()
+                return created
+            }
             replace(oldID: nil, with: created)
             return created
         }
