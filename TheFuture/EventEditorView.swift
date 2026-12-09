@@ -100,7 +100,9 @@ struct EventEditorView: View {
                     } else if draft.recurrenceUnreadable {
                         Text("This series repeats in a way the app can’t edit yet. Change it in Google Calendar.")
                     } else if isRecurring && seriesLoaded {
-                        Text("Changing how it repeats applies to the whole series.")
+                        Text("A new repeat applies from this event on, or to the whole series.")
+                    } else if !isRecurring, let first = draft.firstOccurrenceIfMoved {
+                        Text("Starts \(first.formatted(.dateTime.weekday(.wide).month(.wide).day())), the first day that fits.")
                     }
                 }
 
@@ -152,7 +154,7 @@ struct EventEditorView: View {
                             if isRecurring {
                                 choosingSaveScope = true
                             } else {
-                                Task { await save(wholeSeries: false) }
+                                Task { await save(.thisEvent) }
                             }
                         }
                         .disabled(!hasChanges)
@@ -166,14 +168,17 @@ struct EventEditorView: View {
             ) {
                 if isRecurring {
                     Button("Delete This Event Only", role: .destructive) {
-                        Task { await delete(wholeSeries: false) }
+                        Task { await delete(.thisEvent) }
+                    }
+                    Button("Delete All Future Events", role: .destructive) {
+                        Task { await delete(.future) }
                     }
                     Button("Delete All Events", role: .destructive) {
-                        Task { await delete(wholeSeries: true) }
+                        Task { await delete(.all) }
                     }
                 } else {
                     Button("Delete Event", role: .destructive) {
-                        Task { await delete(wholeSeries: false) }
+                        Task { await delete(.thisEvent) }
                     }
                 }
             } message: {
@@ -186,17 +191,20 @@ struct EventEditorView: View {
             ) {
                 if !seriesOnlyChange {
                     Button("Save for This Event Only") {
-                        Task { await save(wholeSeries: false) }
+                        Task { await save(.thisEvent) }
                     }
                 }
+                Button("Save for Future Events") {
+                    Task { await save(.future) }
+                }
                 Button("Save for All Events") {
-                    Task { await save(wholeSeries: true) }
+                    Task { await save(.all) }
                 }
             } message: {
                 Text(calendarChanged
-                     ? "Moving it to another calendar applies to every event in the series."
+                     ? "Moving it to another calendar can’t apply to this event alone."
                      : repeatChanged
-                     ? "Changing how it repeats applies to every event in the series."
+                     ? "A new repeat applies from this event on, or to the whole series."
                      : "Changes to the time keep each event on its own day.")
             }
             .alert(
@@ -215,12 +223,17 @@ struct EventEditorView: View {
         }
     }
 
-    private func save(wholeSeries: Bool) async {
+    /// Which occurrences of a repeating event a save or delete applies to.
+    private enum Scope { case thisEvent, future, all }
+
+    private func save(_ scope: Scope) async {
         saving = true
         defer { saving = false }
         do {
-            if wholeSeries, let event, let originalDraft {
+            if scope == .all, let event, let originalDraft {
                 onSaved(try await store.saveSeries(draft, occurrence: event, originalDraft: originalDraft))
+            } else if scope == .future, let event, let originalDraft {
+                onSaved(try await store.saveFollowing(draft, occurrence: event, originalDraft: originalDraft))
             } else {
                 var single = draft
                 // A single occurrence can't move calendars on its own.
@@ -256,15 +269,15 @@ struct EventEditorView: View {
         }
     }
 
-    private func delete(wholeSeries: Bool) async {
+    private func delete(_ scope: Scope) async {
         guard let event else { return }
         saving = true
         defer { saving = false }
         do {
-            if wholeSeries {
-                try await store.deleteSeries(of: event)
-            } else {
-                try await store.delete(event)
+            switch scope {
+            case .all: try await store.deleteSeries(of: event)
+            case .future: try await store.deleteFollowing(event)
+            case .thisEvent: try await store.delete(event)
             }
             onDeleted()
             dismiss()

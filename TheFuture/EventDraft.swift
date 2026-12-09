@@ -102,6 +102,10 @@ struct EventDraft: Equatable {
     /// JSON for Google. With `original`, only what changed (for PATCH);
     /// without, the whole new event (for insert).
     func payload(comparedTo original: EventDraft?) -> Data {
+        (try? JSONSerialization.data(withJSONObject: body(comparedTo: original))) ?? Data("{}".utf8)
+    }
+
+    func body(comparedTo original: EventDraft?) -> [String: Any] {
         var body: [String: Any] = [:]
         let patching = original != nil
 
@@ -125,7 +129,24 @@ struct EventDraft: Equatable {
             body["recurrence"] = [recurrence.rule(start: start, isAllDay: isAllDay, calendar: Self.cal)] + recurrenceExtras
         }
 
-        return (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{}".utf8)
+        return body
+    }
+
+    /// The day a new rule's first occurrence falls on, if not the start's own.
+    var firstOccurrenceIfMoved: Date? {
+        guard let recurrence, let first = recurrence.firstMatchingDay(onOrAfter: start, calendar: Self.cal),
+              !Self.cal.isDate(first, inSameDayAs: start)
+        else { return nil }
+        return first
+    }
+
+    /// Moves start and end to the rule's first occurrence, keeping the times,
+    /// since Google would otherwise show the start as an extra occurrence.
+    mutating func alignStartToRecurrence() {
+        guard let first = firstOccurrenceIfMoved else { return }
+        let days = Self.cal.dayCount(from: start, to: first)
+        start = Self.cal.date(byAdding: .day, value: days, to: start) ?? start
+        end = Self.cal.date(byAdding: .day, value: days, to: end) ?? end
     }
 
     /// When patching, the unused form is sent as null so switching between

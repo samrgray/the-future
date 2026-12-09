@@ -132,6 +132,35 @@ struct GoogleCalendarAPI: Sendable {
         }
     }
 
+    /// The event exactly as Google sends it, for copying a series with
+    /// everything the app doesn't model (guests, reminders, color).
+    func rawEvent(calendarID: String, eventID: String) async throws -> Data {
+        let path = Self.eventsPath(calendarID) + "/" + Self.encode(eventID)
+        return try await data("GET", path, query: [], body: nil)
+    }
+
+    /// IDs of a series' occurrences that start in [from, before), either bound optional.
+    func instanceIDs(calendarID: String, seriesID: String, from: Date? = nil, before: Date? = nil) async throws -> [String] {
+        let iso = ISO8601DateFormatter()
+        let path = Self.eventsPath(calendarID) + "/" + Self.encode(seriesID) + "/instances"
+        var ids: [String] = []
+        var pageToken: String?
+        repeat {
+            var query = [URLQueryItem(name: "maxResults", value: "2500")]
+            if let from { query.append(URLQueryItem(name: "timeMin", value: iso.string(from: from))) }
+            if let before { query.append(URLQueryItem(name: "timeMax", value: iso.string(from: before))) }
+            if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
+            let page: EventListPage = try await get(path, query: query)
+            for item in page.items ?? [] where item.status != "cancelled" {
+                // timeMin compares against an event's end, so drop any that start earlier.
+                if let from, let start = item.start.flatMap(Self.parse), start < from { continue }
+                ids.append(item.id)
+            }
+            pageToken = page.nextPageToken
+        } while pageToken != nil
+        return ids
+    }
+
     private static func require(_ event: CalendarEvent?) throws -> CalendarEvent {
         guard let event else { throw APIError.http(0, "Google returned an event the app couldn’t read.") }
         return event

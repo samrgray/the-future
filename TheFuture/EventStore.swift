@@ -99,6 +99,10 @@ final class EventStore: ObservableObject {
     /// Returns nil if a one-off event became a series and its occurrence on
     /// the same day can't be found after reloading.
     func save(_ draft: EventDraft, original: CalendarEvent?, originalDraft: EventDraft?) async throws -> CalendarEvent? {
+        var draft = draft
+        if draft.recurrence != nil, draft.recurrence != originalDraft?.recurrence {
+            draft.alignStartToRecurrence()
+        }
         guard let original, let originalDraft else {
             let created = try await api.insert(calendarID: draft.calendarID, body: draft.payload(comparedTo: nil), palette: palette)
             if draft.recurrence != nil {
@@ -171,9 +175,8 @@ final class EventStore: ObservableObject {
         if draft.title != originalDraft.title { updated.title = draft.title }
         if draft.location != originalDraft.location { updated.location = draft.location }
         if draft.notes != originalDraft.notes { updated.notes = draft.notes }
-        if draft.recurrence != originalDraft.recurrence, let recurrence = draft.recurrence {
-            updated.recurrence = recurrence
-        }
+        let ruleChanged = draft.recurrence != originalDraft.recurrence && draft.recurrence != nil
+        if ruleChanged { updated.recurrence = draft.recurrence }
 
         if draft.isAllDay != originalDraft.isAllDay || draft.start != originalDraft.start || draft.end != originalDraft.end {
             let dayShift = cal.dayCount(from: originalDraft.start, to: draft.start)
@@ -189,6 +192,8 @@ final class EventStore: ObservableObject {
                 updated.end = updated.start.addingTimeInterval(draft.end.timeIntervalSince(draft.start))
             }
         }
+
+        if ruleChanged { updated.alignStartToRecurrence() }
 
         if updated != seriesDraft {
             _ = try await api.update(
@@ -215,6 +220,119 @@ final class EventStore: ObservableObject {
     func deleteSeries(of occurrence: CalendarEvent) async throws {
         guard let seriesID = occurrence.seriesID else { return try await delete(occurrence) }
         try await api.delete(calendarID: occurrence.calendarID, eventID: seriesID)
+        removeSeries(seriesID)
+        await reloadVisible()
+    }
+
+    // MARK: - This and following
+
+    /// What splitting a series needs: its rule as Google has it, and how many
+    /// occurrences come before the one being changed.
+    private struct SeriesSource {
+        var raw: [String: Any]
+        let rule: String
+        let extras: [String]
+        let isAllDay: Bool
+        let before: Int
+    }
+
+    private func loadSource(of seriesID: String, calendarID: String, before occurrence: CalendarEvent) async throws -> SeriesSource {
+        let before = try await api.instanceIDs(calendarID: calendarID, seriesID: seriesID, before: occurrence.start).count
+        let data = try await api.rawEvent(calendarID: calendarID, eventID: seriesID)
+        guard let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let lines = raw["recurrence"] as? [String],
+              let rule = lines.first(where: { $0.uppercased().hasPrefix("RRULE:") })
+        else { throw APIError.http(0, "Google returned a repeating event the app couldn’t read.") }
+        let isAllDay = (raw["start"] as? [String: Any])?["date"] != nil
+        return SeriesSource(
+            raw: raw, rule: rule,
+            extras: lines.filter { !$0.uppercased().hasPrefix("RRULE:") },
+            isAllDay: isAllDay, before: before
+        )
+    }
+
+    /// Ends the series just before `occurrence`, and removes any of its
+    /// occurrences that were moved past that point.
+    private func endSeries(_ seriesID: String, calendarID: String, before occurrence: CalendarEvent, source: SeriesSource) async throws {
+        let lastMoment = source.isAllDay
+            ? (cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: occurrence.start)) ?? occurrence.start)
+            : occurrence.start.addingTimeInterval(-1)
+        let until = Recurrence.untilStamp(lastMoment, isAllDay: source.isAllDay, calendar: cal)
+        let lines = [Recurrence.replacingEnd(of: source.rule, until: until)] + source.extras
+        let body = (try? JSONSerialization.data(withJSONObject: ["recurrence": lines])) ?? Data("{}".utf8)
+        _ = try await api.update(calendarID: calendarID, eventID: seriesID, body: body, palette: palette)
+        if let leftovers = try? await api.instanceIDs(calendarID: calendarID, seriesID: seriesID, from: occurrence.start) {
+            for id in leftovers {
+                try? await api.delete(calendarID: calendarID, eventID: id)
+            }
+        }
+    }
+
+    /// Applies the edits to `occurrence` and every one after it: the series
+    /// ends just before it, and a copy (guests, reminders and all) starts there
+    /// with the changes. From the first occurrence, this is the whole series.
+    func saveFollowing(_ draft: EventDraft, occurrence: CalendarEvent, originalDraft: EventDraft) async throws -> CalendarEvent? {
+        guard let seriesID = occurrence.seriesID else {
+            return try await save(draft, original: occurrence, originalDraft: originalDraft)
+        }
+        let calendarID = occurrence.calendarID
+        var source = try await loadSource(of: seriesID, calendarID: calendarID, before: occurrence)
+        if source.before == 0 {
+            return try await saveSeries(draft, occurrence: occurrence, originalDraft: originalDraft)
+        }
+
+        var newDraft = draft
+        newDraft.recurrenceExtras = source.extras
+        var ruleLine: String?
+        if var recurrence = draft.recurrence {
+            if recurrence == originalDraft.recurrence {
+                // Same rule: what's left of a count carries over.
+                if case .afterCount(let n) = recurrence.end { recurrence.end = .afterCount(max(1, n - source.before)) }
+                newDraft.recurrence = recurrence
+            } else {
+                newDraft.recurrence = recurrence
+                newDraft.alignStartToRecurrence()
+            }
+        } else {
+            // A rule the editor can't show: keep it as it is, less the occurrences before.
+            let count = Recurrence.fields(of: source.rule)?["COUNT"].flatMap { Int($0) }
+            ruleLine = count.map { Recurrence.replacingEnd(of: source.rule, count: $0 - source.before) } ?? source.rule
+        }
+
+        let originalDescription = source.raw["description"]
+        for key in ["id", "iCalUID", "etag", "htmlLink", "created", "updated", "sequence", "recurringEventId",
+                    "originalStartTime", "creator", "organizer", "hangoutLink", "conferenceData", "kind", "status"] {
+            source.raw[key] = nil
+        }
+        for (key, value) in newDraft.body(comparedTo: nil) {
+            source.raw[key] = value
+        }
+        source.raw["location"] = newDraft.location
+        // Untouched notes keep Google's formatting.
+        if draft.notes == originalDraft.notes {
+            source.raw["description"] = originalDescription
+        } else {
+            source.raw["description"] = newDraft.notes
+        }
+        if let ruleLine { source.raw["recurrence"] = [ruleLine] + source.extras }
+
+        let body = try JSONSerialization.data(withJSONObject: source.raw)
+        let created = try await api.insert(calendarID: newDraft.calendarID, body: body, palette: palette)
+        try await endSeries(seriesID, calendarID: calendarID, before: occurrence, source: source)
+
+        removeSeries(seriesID)
+        await reloadVisible()
+        return visibleEvents(weekStart: cal.weekStart(for: newDraft.start)).first {
+            $0.seriesID == created.eventID && $0.calendarID == newDraft.calendarID && cal.isDate($0.start, inSameDayAs: newDraft.start)
+        }
+    }
+
+    /// Deletes `occurrence` and every one after it.
+    func deleteFollowing(_ occurrence: CalendarEvent) async throws {
+        guard let seriesID = occurrence.seriesID else { return try await delete(occurrence) }
+        let source = try await loadSource(of: seriesID, calendarID: occurrence.calendarID, before: occurrence)
+        if source.before == 0 { return try await deleteSeries(of: occurrence) }
+        try await endSeries(seriesID, calendarID: occurrence.calendarID, before: occurrence, source: source)
         removeSeries(seriesID)
         await reloadVisible()
     }

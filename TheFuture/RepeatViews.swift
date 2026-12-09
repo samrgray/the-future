@@ -85,8 +85,9 @@ struct CustomRepeatView: View {
                         guard r.frequency != frequency else { return }
                         r.frequency = frequency
                         r.weekdays = []
-                        r.monthlyByWeekday = false
                         r.monthDays = []
+                        r.months = []
+                        r.pattern = nil
                         rule.wrappedValue = r
                     }
                 )) {
@@ -107,81 +108,12 @@ struct CustomRepeatView: View {
 
             switch rule.wrappedValue.frequency {
             case .weekly:
-                Section("On") {
-                    ForEach(orderedWeekdays, id: \.self) { weekday in
-                        Button {
-                            toggle(weekday)
-                        } label: {
-                            HStack {
-                                Text(cal.weekdaySymbols[weekday - 1]).foregroundStyle(.primary)
-                                Spacer()
-                                if selectedWeekdays.contains(weekday) {
-                                    Image(systemName: "checkmark").foregroundStyle(.tint)
-                                }
-                            }
-                        }
-                    }
-                }
+                weeklySection
             case .monthly:
-                Section {
-                    Picker("Repeat", selection: rule.monthlyByWeekday) {
-                        Text("On Days of the Month").tag(false)
-                        Text("Each month " + Recurrence.weekdayOrdinalDescription(of: start)).tag(true)
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                }
-                if !rule.wrappedValue.monthlyByWeekday {
-                    Section {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
-                            ForEach(1...31, id: \.self) { day in
-                                let on = selectedMonthDays.contains(day)
-                                Button {
-                                    toggleMonthDay(day)
-                                } label: {
-                                    Text("\(day)")
-                                        .font(.body.monospacedDigit())
-                                        .frame(maxWidth: .infinity, minHeight: 40)
-                                        .foregroundStyle(on ? Color.white : Color.primary)
-                                        .background(on ? Color.accentColor : Color.clear, in: Circle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(on ? .isSelected : [])
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    } footer: {
-                        if selectedMonthDays.contains(where: { $0 > 28 }) {
-                            Text("Months without a chosen day skip it.")
-                        }
-                    }
-                    Section {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
-                            ForEach(1...7, id: \.self) { back in
-                                let day = -back
-                                let on = selectedMonthDays.contains(day)
-                                Button {
-                                    toggleMonthDay(day)
-                                } label: {
-                                    Text(back == 1 ? "Last" : "\(back)\(Self.ordinalSuffix(back)) to last")
-                                        .font(.footnote)
-                                        .frame(maxWidth: .infinity, minHeight: 36)
-                                        .foregroundStyle(on ? Color.white : Color.primary)
-                                        .background(on ? Color.accentColor : Color.clear, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(Recurrence.fromEndName(day).capitalized + " day")
-                                .accessibilityAddTraits(on ? .isSelected : [])
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    } header: {
-                        Text("From the End of the Month")
-                    } footer: {
-                        Text("“Last” is whichever day ends the month: the 28th, 29th, 30th, or 31st.")
-                    }
-                }
-            case .daily, .yearly:
+                monthlySections
+            case .yearly:
+                yearlySections
+            case .daily:
                 EmptyView()
             }
         }
@@ -191,6 +123,120 @@ struct CustomRepeatView: View {
             if recurrence == nil { recurrence = Recurrence(frequency: .daily) }
         }
     }
+
+    // MARK: - Weekly
+
+    private var weeklySection: some View {
+        Section("On") {
+            ForEach(orderedWeekdays, id: \.self) { weekday in
+                Button {
+                    toggle(weekday)
+                } label: {
+                    HStack {
+                        Text(cal.weekdaySymbols[weekday - 1]).foregroundStyle(.primary)
+                        Spacer()
+                        if selectedWeekdays.contains(weekday) {
+                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Monthly
+
+    /// Whether a monthly or yearly rule goes by weekdays (“the second Tuesday”).
+    private var byWeekday: Binding<Bool> {
+        Binding(
+            get: { rule.wrappedValue.pattern != nil },
+            set: { on in
+                rule.wrappedValue.pattern = on ? WeekdayPattern.of(start, calendar: cal) : nil
+            }
+        )
+    }
+
+    private var pattern: Binding<WeekdayPattern> {
+        Binding(
+            get: { rule.wrappedValue.pattern ?? WeekdayPattern.of(start, calendar: cal) },
+            set: { rule.wrappedValue.pattern = $0 }
+        )
+    }
+
+    @ViewBuilder
+    private var monthlySections: some View {
+        Section {
+            Picker("Repeat", selection: byWeekday) {
+                Text("On Days of the Month").tag(false)
+                Text("On Days of the Week").tag(true)
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        }
+        if rule.wrappedValue.pattern != nil {
+            WeekdayPatternSections(pattern: pattern, allowsGroups: true)
+        } else {
+            Section {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                    ForEach(1...31, id: \.self) { day in
+                        Chip(title: "\(day)", isOn: selectedMonthDays.contains(day), shape: .circle) {
+                            toggleMonthDay(day)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            } footer: {
+                if selectedMonthDays.contains(where: { $0 > 28 }) {
+                    Text("Months without a chosen day skip it.")
+                }
+            }
+            Section {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
+                    ForEach(1...7, id: \.self) { back in
+                        Chip(title: back == 1 ? "Last" : "\(back)\(Recurrence.ordinalSuffix(back)) to last",
+                             isOn: selectedMonthDays.contains(-back)) {
+                            toggleMonthDay(-back)
+                        }
+                        .accessibilityLabel(Recurrence.fromEndName(-back).capitalized + " day")
+                    }
+                }
+                .padding(.vertical, 4)
+            } header: {
+                Text("From the End of the Month")
+            } footer: {
+                Text("“Last” is whichever day ends the month: the 28th, 29th, 30th, or 31st.")
+            }
+        }
+    }
+
+    // MARK: - Yearly
+
+    @ViewBuilder
+    private var yearlySections: some View {
+        Section("In") {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
+                ForEach(1...12, id: \.self) { month in
+                    Chip(title: cal.shortMonthSymbols[month - 1], isOn: selectedMonths.contains(month)) {
+                        toggleMonth(month)
+                    }
+                    .accessibilityLabel(cal.monthSymbols[month - 1])
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        Section {
+            Toggle("Days of the Week", isOn: byWeekday)
+        } footer: {
+            if rule.wrappedValue.pattern == nil {
+                Text("On the \(cal.component(.day, from: start))\(Recurrence.ordinalSuffix(cal.component(.day, from: start))) of each chosen month.")
+            }
+        }
+        if rule.wrappedValue.pattern != nil {
+            WeekdayPatternSections(pattern: pattern, allowsGroups: selectedMonths.count == 1)
+        }
+    }
+
+    // MARK: - Selections
 
     /// Starting from the locale's first day of the week.
     private var orderedWeekdays: [Int] {
@@ -202,39 +248,141 @@ struct CustomRepeatView: View {
         return days.isEmpty ? [cal.component(.weekday, from: start)] : days
     }
 
-    private static func ordinalSuffix(_ n: Int) -> String {
-        switch n {
-        case 2: "nd"
-        case 3: "rd"
-        default: "th"
-        }
-    }
-
     private var selectedMonthDays: Set<Int> {
         let days = rule.wrappedValue.monthDays
         return days.isEmpty ? [cal.component(.day, from: start)] : days
     }
 
+    private var selectedMonths: Set<Int> {
+        let months = rule.wrappedValue.months
+        return months.isEmpty ? [cal.component(.month, from: start)] : months
+    }
+
     private func toggleMonthDay(_ day: Int) {
-        var days = selectedMonthDays
-        if days.contains(day) {
-            guard days.count > 1 else { return }
-            days.remove(day)
-        } else {
-            days.insert(day)
-        }
-        rule.wrappedValue.monthDays = days
+        rule.wrappedValue.monthDays = Self.toggled(day, in: selectedMonthDays)
     }
 
     private func toggle(_ weekday: Int) {
-        var days = selectedWeekdays
-        if days.contains(weekday) {
-            guard days.count > 1 else { return }
-            days.remove(weekday)
-        } else {
-            days.insert(weekday)
+        rule.wrappedValue.weekdays = Self.toggled(weekday, in: selectedWeekdays)
+    }
+
+    private func toggleMonth(_ month: Int) {
+        var r = rule.wrappedValue
+        r.months = Self.toggled(month, in: selectedMonths)
+        // “The last weekday” only means “of the month” when there's one month.
+        if r.months.count > 1, let p = r.pattern, p.days.isGroup {
+            r.pattern = WeekdayPattern(positions: p.positions, days: .specific([cal.component(.weekday, from: start)]))
         }
-        rule.wrappedValue.weekdays = days
+        rule.wrappedValue = r
+    }
+
+    /// Adds or removes `value`, never leaving the set empty.
+    static func toggled(_ value: Int, in set: Set<Int>) -> Set<Int> {
+        var set = set
+        if set.contains(value) {
+            if set.count > 1 { set.remove(value) }
+        } else {
+            set.insert(value)
+        }
+        return set
+    }
+}
+
+/// “The [first, third…] [Monday… / day / weekday / weekend day]”.
+struct WeekdayPatternSections: View {
+    @Binding var pattern: WeekdayPattern
+    let allowsGroups: Bool
+
+    private var cal: Calendar { Calendar.current }
+
+    var body: some View {
+        Section("The") {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+                ForEach(WeekdayPattern.allPositions, id: \.self) { position in
+                    Chip(title: Self.positionTitle(position), isOn: pattern.positions.contains(position)) {
+                        pattern.positions = CustomRepeatView.toggled(position, in: pattern.positions)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        Section {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
+                ForEach(orderedWeekdays, id: \.self) { weekday in
+                    Chip(title: cal.shortWeekdaySymbols[weekday - 1], isOn: specificDays.contains(weekday)) {
+                        let current = pattern.days.isGroup ? [] : specificDays
+                        pattern.days = .specific(current.isEmpty ? [weekday] : CustomRepeatView.toggled(weekday, in: current))
+                    }
+                    .accessibilityLabel(cal.weekdaySymbols[weekday - 1])
+                }
+            }
+            .padding(.vertical, 4)
+            if allowsGroups {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+                    Chip(title: "Day", isOn: pattern.days == .day) { pattern.days = .day }
+                    Chip(title: "Weekday", isOn: pattern.days == .weekday) { pattern.days = .weekday }
+                    Chip(title: "Weekend Day", isOn: pattern.days == .weekendDay) { pattern.days = .weekendDay }
+                }
+                .padding(.vertical, 4)
+            }
+        } footer: {
+            Text(pattern.positions.contains(5)
+                 ? "Repeats on " + pattern.description(calendar: cal) + ". Months without a fifth one skip it."
+                 : "Repeats on " + pattern.description(calendar: cal) + ".")
+        }
+    }
+
+    private var specificDays: Set<Int> {
+        if case .specific(let days) = pattern.days { return days }
+        return []
+    }
+
+    private var orderedWeekdays: [Int] {
+        (0..<7).map { (cal.firstWeekday - 1 + $0) % 7 + 1 }
+    }
+
+    static func positionTitle(_ position: Int) -> String {
+        switch position {
+        case -1: "Last"
+        default: "\(position)\(Recurrence.ordinalSuffix(position))"
+        }
+    }
+}
+
+/// A selectable rounded button in the day and month grids.
+struct Chip: View {
+    enum Style { case circle, capsule }
+
+    let title: String
+    let isOn: Bool
+    var shape: Style = .capsule
+    let action: () -> Void
+
+    init(title: String, isOn: Bool, shape: Style = .capsule, action: @escaping () -> Void) {
+        self.title = title
+        self.isOn = isOn
+        self.shape = shape
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(shape == .circle ? .body.monospacedDigit() : .footnote)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, minHeight: shape == .circle ? 40 : 36)
+                .foregroundStyle(isOn ? Color.white : Color.primary)
+                .background {
+                    if shape == .circle {
+                        Circle().fill(isOn ? Color.accentColor : Color.clear)
+                    } else {
+                        Capsule().fill(isOn ? Color.accentColor : Color(.tertiarySystemFill))
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
