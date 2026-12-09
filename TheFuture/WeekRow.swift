@@ -348,6 +348,7 @@ struct WeekRow: View {
                 Text(event.title)
                     .font(.system(size: fontSize, weight: segment.isBar ? .semibold : .regular))
                     .foregroundStyle(bg)
+                    .fadeTruncated()
                     .padding(.horizontal, segment.isBar ? 4 : 2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .background(
@@ -358,6 +359,7 @@ struct WeekRow: View {
                 Text(event.title)
                     .font(.system(size: fontSize, weight: .semibold))
                     .foregroundStyle(event.selfDeclined ? Color.dimmedText : fg)
+                    .fadeTruncated()
                     .padding(.horizontal, 4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .background(
@@ -369,13 +371,31 @@ struct WeekRow: View {
                 Text(event.title)
                     .font(.system(size: fontSize))
                     .foregroundStyle(event.selfDeclined ? Color.dimmedText : bg)
+                    .fadeTruncated()
                     .padding(.horizontal, 2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
         }
-        .lineLimit(1)
         .strikethrough(event.selfDeclined)
         .contentShape(Rectangle())
         .onTapGesture { onSelect(event) }
+    }
+}
+
+extension View {
+    /// One line that runs past its space and fades out over the last `fade` points,
+    /// instead of ending in "…". The fade is a mask on the text alone, so it works over
+    /// any background. Titles that end well short of the edge are untouched.
+    func fadeTruncated(fade: CGFloat = 12) -> some View {
+        lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mask {
+                HStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: fade)
+                }
+            }
     }
 }
