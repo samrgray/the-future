@@ -6,6 +6,11 @@ enum RowMetrics {
     static let laneGap: CGFloat = 2
     static let minRowHeight: CGFloat = 48
     static let maxRowHeight: CGFloat = 640
+
+    /// Extra space above the week holding a month's 1st, where the month's name goes.
+    static func monthGap(for rowHeight: CGFloat) -> CGFloat {
+        min(max(rowHeight * 0.35, 22), 48).rounded()
+    }
 }
 
 /// Places a week's events into horizontal lanes. Multi-day events become bars
@@ -87,6 +92,7 @@ struct WeekRow: View {
     let weekStart: Date
     let events: [CalendarEvent]
     let height: CGFloat
+    let monthGap: CGFloat
     let colors: (CalendarEvent) -> (background: Color, foreground: Color)
     let onSelect: (CalendarEvent) -> Void
     let onShowDay: (Date) -> Void
@@ -97,6 +103,8 @@ struct WeekRow: View {
         GeometryReader { geo in
             let colWidth = geo.size.width / 7
             let layout = WeekLayout(events: events, weekStart: weekStart, height: height, calendar: cal)
+            let gap = topGap
+            let stepX = (CGFloat(firstOfMonthCol ?? 0) * colWidth).rounded()
 
             ZStack(alignment: .topLeading) {
                 HStack(spacing: 0) {
@@ -108,29 +116,47 @@ struct WeekRow: View {
                     }
                 }
 
+                // In a week holding a 1st, the line between months steps down: the new month
+                // starts higher, leaving room for its name above the 1st.
                 Path { p in
-                    p.move(to: .zero)
+                    p.move(to: CGPoint(x: stepX, y: 0))
                     p.addLine(to: CGPoint(x: geo.size.width, y: 0))
+                    if gap > 0 {
+                        p.move(to: CGPoint(x: 0, y: gap))
+                        p.addLine(to: CGPoint(x: stepX, y: gap))
+                        p.move(to: CGPoint(x: stepX, y: 0))
+                        p.addLine(to: CGPoint(x: stepX, y: gap))
+                    }
                     for i in 1..<7 {
                         let x = (CGFloat(i) * colWidth).rounded()
                         p.move(to: CGPoint(x: x, y: 0))
-                        p.addLine(to: CGPoint(x: x, y: height))
+                        p.addLine(to: CGPoint(x: x, y: gap + height))
                     }
                 }
                 .stroke(Color.gridLine, lineWidth: 0.5)
                 .allowsHitTesting(false)
 
+                if let col = firstOfMonthCol {
+                    Text(day(col).formatted(.dateTime.month(.abbreviated)))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                        .frame(width: colWidth, height: gap)
+                        .offset(x: CGFloat(col) * colWidth)
+                        .allowsHitTesting(false)
+                }
+
                 ForEach(0..<7, id: \.self) { i in
                     dayLabel(i)
                         .frame(width: colWidth, height: RowMetrics.header)
-                        .offset(x: CGFloat(i) * colWidth)
+                        .offset(x: CGFloat(i) * colWidth, y: gap)
                         .allowsHitTesting(false)
                 }
 
                 ForEach(layout.visible) { segment in
                     chip(segment)
                         .frame(width: CGFloat(segment.span) * colWidth - 3, height: RowMetrics.laneHeight)
-                        .offset(x: CGFloat(segment.startCol) * colWidth + 1.5, y: laneY(segment.lane))
+                        .offset(x: CGFloat(segment.startCol) * colWidth + 1.5, y: gap + laneY(segment.lane))
                 }
 
                 ForEach(layout.overflow) { more in
@@ -142,12 +168,21 @@ struct WeekRow: View {
                         .frame(width: colWidth - 3, height: RowMetrics.laneHeight, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture { onShowDay(day(more.col)) }
-                        .offset(x: CGFloat(more.col) * colWidth + 1.5, y: laneY(more.lane))
+                        .offset(x: CGFloat(more.col) * colWidth + 1.5, y: gap + laneY(more.lane))
                 }
             }
         }
-        .frame(height: height)
+        .frame(height: topGap + height)
         .clipped()
+    }
+
+    /// The column of a month's 1st, if this week holds one.
+    private var firstOfMonthCol: Int? {
+        (0..<7).first { cal.component(.day, from: day($0)) == 1 }
+    }
+
+    private var topGap: CGFloat {
+        firstOfMonthCol == nil ? 0 : monthGap
     }
 
     private func laneY(_ lane: Int) -> CGFloat {
@@ -166,9 +201,7 @@ struct WeekRow: View {
         let date = day(i)
         let number = cal.component(.day, from: date)
         let isToday = cal.isDateInToday(date)
-        let text = number == 1 ? date.formatted(.dateTime.month(.abbreviated).day()) : "\(number)"
-
-        return Text(text)
+        return Text("\(number)")
             .font(.system(size: 12, weight: isToday || number == 1 ? .semibold : .regular))
             .monospacedDigit()
             .foregroundStyle(isToday ? Color.white : Color.primary)

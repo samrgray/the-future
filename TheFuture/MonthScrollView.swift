@@ -129,6 +129,7 @@ struct MonthScrollView: View {
                                     weekStart: week,
                                     events: store.visibleEvents(weekStart: week),
                                     height: rowHeight,
+                                    monthGap: RowMetrics.monthGap(for: rowHeight),
                                     colors: { store.colors(for: $0) },
                                     onSelect: { show(.event($0)) },
                                     onShowDay: { show(.day($0)) }
