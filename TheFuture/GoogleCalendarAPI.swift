@@ -521,3 +521,93 @@ private struct APIEntryPoint: Decodable {
     let entryPointType: String?
     let uri: String?
 }
+
+// MARK: - Backup and restore
+
+/// Google's JSON as it is, for backups: nothing the app doesn't model is lost.
+extension GoogleCalendarAPI {
+    /// Every calendar in the list, hidden ones included, as Google sends them.
+    func rawCalendarList() async throws -> [[String: Any]] {
+        var items: [[String: Any]] = []
+        var pageToken: String?
+        repeat {
+            var query = [URLQueryItem(name: "maxResults", value: "250"), URLQueryItem(name: "showHidden", value: "true")]
+            if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
+            let page = try Self.jsonObject(try await data("GET", "/users/me/calendarList", query: query, body: nil))
+            items += (page["items"] as? [[String: Any]] ?? []).filter { $0["deleted"] as? Bool != true }
+            pageToken = page["nextPageToken"] as? String
+        } while pageToken != nil
+        return items
+    }
+
+    /// A calendar's events with series kept whole (not expanded). With
+    /// `showDeleted`, includes the cancelled occurrences that mark dates
+    /// deleted from a series.
+    func rawEvents(calendarID: String, showDeleted: Bool) async throws -> [[String: Any]] {
+        var items: [[String: Any]] = []
+        var pageToken: String?
+        repeat {
+            var query = [
+                URLQueryItem(name: "singleEvents", value: "false"),
+                URLQueryItem(name: "showDeleted", value: showDeleted ? "true" : "false"),
+                URLQueryItem(name: "maxResults", value: "2500"),
+            ]
+            if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
+            let page = try Self.jsonObject(try await data("GET", Self.eventsPath(calendarID), query: query, body: nil))
+            items += page["items"] as? [[String: Any]] ?? []
+            pageToken = page["nextPageToken"] as? String
+        } while pageToken != nil
+        return items
+    }
+
+    /// Adds a copy of an event, keeping its iCalUID. Guests aren't emailed.
+    func importRaw(calendarID: String, event: [String: Any]) async throws -> [String: Any] {
+        let body = try JSONSerialization.data(withJSONObject: event)
+        return try Self.jsonObject(try await data("POST", Self.eventsPath(calendarID) + "/import", query: [], body: body))
+    }
+
+    /// Adds an event as new, without emailing guests.
+    func insertRaw(calendarID: String, event: [String: Any]) async throws -> [String: Any] {
+        let body = try JSONSerialization.data(withJSONObject: event)
+        return try Self.jsonObject(try await data("POST", Self.eventsPath(calendarID),
+                                                  query: Self.updatesQuery("none"), body: body))
+    }
+
+    /// Changes fields of an event without emailing guests.
+    func patchRaw(calendarID: String, eventID: String, fields: [String: Any]) async throws {
+        let body = try JSONSerialization.data(withJSONObject: fields)
+        _ = try await data("PATCH", Self.eventsPath(calendarID) + "/" + Self.encode(eventID),
+                           query: Self.updatesQuery("none"), body: body)
+    }
+
+    /// The id of a series' occurrence that originally started at `originalStart`
+    /// (Google's own date or dateTime string).
+    func instanceID(calendarID: String, seriesID: String, originalStart: String) async throws -> String? {
+        let path = Self.eventsPath(calendarID) + "/" + Self.encode(seriesID) + "/instances"
+        let page = try Self.jsonObject(try await data("GET", path, query: [
+            URLQueryItem(name: "originalStart", value: originalStart),
+            URLQueryItem(name: "showDeleted", value: "true"),
+        ], body: nil))
+        return (page["items"] as? [[String: Any]])?.first?["id"] as? String
+    }
+
+    /// Makes a new calendar owned by the signed-in account.
+    func createCalendar(summary: String, timeZone: String?, description: String?) async throws -> String {
+        var fields: [String: Any] = ["summary": summary]
+        if let timeZone { fields["timeZone"] = timeZone }
+        if let description { fields["description"] = description }
+        let body = try JSONSerialization.data(withJSONObject: fields)
+        let created = try Self.jsonObject(try await data("POST", "/calendars", query: [], body: body))
+        guard let id = created["id"] as? String else {
+            throw APIError.http(0, "Google didn’t return the new calendar’s id.")
+        }
+        return id
+    }
+
+    private static func jsonObject(_ data: Data) throws -> [String: Any] {
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw APIError.http(0, "Google sent a reply the app couldn’t read.")
+        }
+        return object
+    }
+}

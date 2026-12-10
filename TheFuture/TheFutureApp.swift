@@ -4,6 +4,9 @@ import SwiftUI
 struct TheFutureApp: App {
     @StateObject private var auth: GoogleAuth
     @StateObject private var store: EventStore
+    @StateObject private var backup: BackupManager
+    /// The same backup manager, for the background task, which runs outside any view.
+    private let backupTask: BackupManager
     @Environment(\.scenePhase) private var scenePhase
     /// Changes with the iPhone's time zone, to rebuild the month view on the new clock.
     @State private var zoneID = TimeZone.current.identifier
@@ -12,6 +15,9 @@ struct TheFutureApp: App {
         let auth = GoogleAuth()
         _auth = StateObject(wrappedValue: auth)
         _store = StateObject(wrappedValue: EventStore(api: GoogleCalendarAPI(auth: auth)))
+        let backup = BackupManager(api: GoogleCalendarAPI(auth: auth))
+        _backup = StateObject(wrappedValue: backup)
+        backupTask = backup
     }
 
     var body: some Scene {
@@ -26,10 +32,12 @@ struct TheFutureApp: App {
             }
             .environmentObject(auth)
             .environmentObject(store)
+            .environmentObject(backup)
             .task(id: auth.isSignedIn) {
                 if auth.isSignedIn {
                     await store.start()
                     await syncRules()
+                    await backup.backUpIfDue()
                 } else {
                     store.clear()
                 }
@@ -44,9 +52,15 @@ struct TheFutureApp: App {
                     Task {
                         await store.refresh(force: false)
                         await syncRules()
+                        await backup.backUpIfDue()
                     }
                 }
+                if phase == .background { backup.scheduleBackgroundBackup() }
             }
+        }
+        .backgroundTask(.appRefresh(BackupManager.taskID)) { [backupTask] in
+            await backupTask.backUpIfDue()
+            await backupTask.scheduleBackgroundBackup()
         }
     }
 

@@ -28,6 +28,7 @@ final class RowFrames {
 struct MonthScrollView: View {
     @EnvironmentObject private var store: EventStore
     @EnvironmentObject private var auth: GoogleAuth
+    @EnvironmentObject private var backup: BackupManager
     @Environment(\.displayScale) private var displayScale
 
     @State private var rowHeight: CGFloat
@@ -100,6 +101,7 @@ struct MonthScrollView: View {
                 SettingsView(onClose: { setMenu(open: false) }, reordering: $menuReordering)
                     .environmentObject(store)
                     .environmentObject(auth)
+                    .environmentObject(backup)
                     .frame(width: width)
                     .frame(maxHeight: .infinity)
                     .background(Color.menuBackground.ignoresSafeArea())

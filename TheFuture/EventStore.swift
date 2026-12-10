@@ -100,6 +100,16 @@ final class EventStore: ObservableObject {
         loadCache()
     }
 
+    /// Reads the calendar choices again after a backup's settings were put back.
+    func reloadPreferences() {
+        hiddenCalendarIDs = Set(UserDefaults.standard.stringArray(forKey: Keys.hidden) ?? [])
+        calendarOrder = UserDefaults.standard.stringArray(forKey: Keys.order) ?? []
+        moreCalendarIDs = Set(UserDefaults.standard.stringArray(forKey: Keys.more) ?? [])
+        quickCalendarIDs = Set(UserDefaults.standard.stringArray(forKey: Keys.quick) ?? [])
+        calendarNames = UserDefaults.standard.dictionary(forKey: Keys.names) as? [String: String] ?? [:]
+        calendarColors = UserDefaults.standard.dictionary(forKey: Keys.colors) as? [String: String] ?? [:]
+    }
+
     // MARK: - Reading
 
     func visibleEvents(weekStart: Date) -> [CalendarEvent] {

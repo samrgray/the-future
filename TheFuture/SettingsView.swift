@@ -234,6 +234,9 @@ struct SettingsView: View {
                 sectionLabel("Events")
                 mapsAppRow
 
+                sectionLabel("Backup")
+                BackupSection()
+
                 Rectangle()
                     .fill(Color.menuDivider)
                     .frame(height: 0.5)
@@ -570,7 +573,7 @@ struct SettingsView: View {
 }
 
 /// A compact icon-and-title row for the side menu.
-private struct MenuRow: View {
+struct MenuRow: View {
     let icon: String
     let title: String
     var tint: Color = .primary
@@ -603,7 +606,7 @@ private struct MenuRow: View {
 }
 
 /// Highlights a menu row while it's pressed.
-private struct MenuRowStyle: ButtonStyle {
+struct MenuRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(configuration.isPressed ? Color.menuDivider.opacity(0.7) : Color.clear)
