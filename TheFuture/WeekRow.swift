@@ -343,17 +343,16 @@ struct WeekRow: View {
 
         Group {
             if active {
-                // Selected (details open), all-day or timed: the calendar's color as text,
-                // on a tint of it.
+                // Selected (details open), all-day or timed: a solid bar in the calendar's color.
                 Text(event.title)
-                    .font(.system(size: fontSize, weight: segment.isBar ? .semibold : .regular))
-                    .foregroundStyle(bg)
+                    .font(.system(size: fontSize, weight: .semibold))
+                    .foregroundStyle(fg)
                     .fadeTruncated()
                     .padding(.horizontal, segment.isBar ? 4 : 2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(bg.opacity(0.22))
+                            .fill(bg)
                     )
             } else if segment.isBar && event.needsResponse {
                 // Unanswered invitation: outlined, like Google's.
@@ -368,15 +367,16 @@ struct WeekRow: View {
                             .strokeBorder(bg, lineWidth: 1)
                     )
             } else if segment.isBar {
+                // All-day: the calendar's color as text, on a tint of it.
                 Text(event.title)
                     .font(.system(size: fontSize, weight: .semibold))
-                    .foregroundStyle(event.selfDeclined ? Color.dimmedText : fg)
+                    .foregroundStyle(event.selfDeclined ? Color.dimmedText : bg)
                     .fadeTruncated()
                     .padding(.horizontal, 4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(event.selfDeclined ? Color.faded(bg, by: 0.6) : bg)
+                            .fill(bg.opacity(event.selfDeclined ? 0.1 : 0.22))
                     )
             } else {
                 // Timed events: no bar, just the title in the calendar's color.
