@@ -320,7 +320,7 @@ struct WeekRow: View {
     }
 
     private func dayBackground(_ i: Int) -> Color {
-        cal.component(.month, from: day(i)) % 2 == 0 ? Color(uiColor: .systemBackground) : .alternateMonth
+        cal.isDateInWeekend(day(i)) ? .weekendBackground : .weekdayBackground
     }
 
     private func dayLabel(_ i: Int) -> some View {

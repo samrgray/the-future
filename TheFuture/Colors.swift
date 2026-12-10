@@ -47,16 +47,28 @@ extension Color {
         faded(UIColor(color), by: amount)
     }
 
-    /// Background for alternate months, so month boundaries read while scrolling.
-    static let alternateMonth = Color.faded(.label, by: 0.955)
-    /// The gap where a new month starts: darker than either month's shade.
+    /// A faint gray: label mixed almost all the way into the system background.
+    private static let faintGray = UIColor { traits in
+        UIColor.label.resolvedColor(with: traits)
+            .mixed(with: UIColor.systemBackground.resolvedColor(with: traits), amount: 0.955)
+    }
+    /// Weekday cells, the same in every month: pure white in light mode, a
+    /// very dark gray in dark mode.
+    static let weekdayBackground = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? faintGray.resolvedColor(with: traits) : .white
+    })
+    /// Saturday and Sunday cells: a light gray in light mode, pure black in dark mode.
+    static let weekendBackground = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .black : faintGray.resolvedColor(with: traits)
+    })
+    /// The gap where a new month starts: darker than the day and weekend shades.
     static let monthGap = Color.faded(.label, by: 0.91)
-    /// The bottom bar's solid background, a step off both month shades.
+    /// The bottom bar's solid background, a step off the day shades.
     static let bottomBar = Color(uiColor: .secondarySystemBackground)
     static let gridLine = Color.faded(.label, by: 0.85)
     static let dimmedText = Color.faded(.label, by: 0.5)
     /// Side menu background: a step darker (light mode) or lighter (dark mode)
-    /// than both month shades, so the menu reads as its own surface.
+    /// than the day shades, so the menu reads as its own surface.
     static let menuBackground = Color.faded(.label, by: 0.9)
     static let menuDivider = Color.faded(.label, by: 0.8)
     /// Today's header strip and outline. System red adapts to dark mode.
