@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var syncing = false
     @AppStorage(RowMetrics.eventFontKey) private var eventFont = RowMetrics.defaultEventFont
     @AppStorage(BottomBarSettings.showNewEventButtonKey) private var showNewEventButton = true
+    @AppStorage(MapsApp.storageKey) private var mapsApp: MapsApp = .apple
 
     var body: some View {
         NavigationStack {
@@ -30,6 +31,9 @@ struct SettingsView: View {
                         sectionLabel("Month view")
                         eventFontRow
                         newEventButtonRow
+
+                        sectionLabel("Events")
+                        mapsAppRow
 
                         sectionLabel("Calendars")
                         ForEach(store.calendars) { calendar in
@@ -176,6 +180,29 @@ struct SettingsView: View {
         .padding(.horizontal, 16)
         .frame(minHeight: 36)
         .accessibilityElement(children: .combine)
+    }
+
+    /// The app a tapped location opens in. Long-pressing a location offers all of them.
+    private var mapsAppRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "map")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 24)
+            Text("Open locations in")
+                .font(.system(size: 15))
+            Spacer(minLength: 0)
+            Picker("Open locations in", selection: $mapsApp) {
+                ForEach(MapsApp.allCases) { app in
+                    Text(app.name).tag(app)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .tint(Color.primary)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 36)
     }
 
     private func fontStepButton(_ icon: String, by step: Double) -> some View {

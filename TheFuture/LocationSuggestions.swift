@@ -144,3 +144,38 @@ struct PlaceSuggestionRows: View {
         }
     }
 }
+
+/// Which app opens when a location is tapped. Chosen in the side menu.
+enum MapsApp: String, CaseIterable, Identifiable {
+    case apple, google, waze
+
+    static let storageKey = "mapsApp"
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .apple: "Apple Maps"
+        case .google: "Google Maps"
+        case .waze: "Waze"
+        }
+    }
+
+    /// Universal links: each opens its app when installed, otherwise the website
+    /// (Apple Maps is always installed).
+    func url(for location: String) -> URL? {
+        var comps: URLComponents?
+        switch self {
+        case .apple:
+            comps = URLComponents(string: "https://maps.apple.com/")
+            comps?.queryItems = [URLQueryItem(name: "q", value: location)]
+        case .google:
+            comps = URLComponents(string: "https://www.google.com/maps/search/")
+            comps?.queryItems = [URLQueryItem(name: "api", value: "1"), URLQueryItem(name: "query", value: location)]
+        case .waze:
+            comps = URLComponents(string: "https://waze.com/ul")
+            comps?.queryItems = [URLQueryItem(name: "q", value: location)]
+        }
+        return comps?.url
+    }
+}

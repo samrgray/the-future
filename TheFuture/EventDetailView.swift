@@ -3,6 +3,7 @@ import UIKit
 
 struct EventDetailView: View {
     @State private var event: CalendarEvent
+    @AppStorage(MapsApp.storageKey) private var mapsApp: MapsApp = .apple
 
     @EnvironmentObject private var store: EventStore
     @Environment(\.dismiss) private var dismiss
@@ -63,16 +64,15 @@ struct EventDetailView: View {
                     }
                     if let location = event.location, !location.isEmpty {
                         DetailRow(icon: "mappin.and.ellipse") {
-                            if let url = EventFormat.mapsURL(for: location) {
+                            if let url = mapsApp.url(for: location) {
                                 Link(location, destination: url)
                                     .multilineTextAlignment(.leading)
                                     .contextMenu {
-                                        Link(destination: url) {
-                                            Label("Open in Apple Maps", systemImage: "map")
-                                        }
-                                        if let google = EventFormat.googleMapsURL(for: location) {
-                                            Link(destination: google) {
-                                                Label("Open in Google Maps", systemImage: "globe")
+                                        ForEach(MapsApp.allCases) { app in
+                                            if let other = app.url(for: location) {
+                                                Link(destination: other) {
+                                                    Label("Open in \(app.name)", systemImage: "map")
+                                                }
                                             }
                                         }
                                         Button {
@@ -337,19 +337,6 @@ enum EventFormat {
         case (false, false):
             return "All day"
         }
-    }
-
-    static func mapsURL(for location: String) -> URL? {
-        var comps = URLComponents(string: "https://maps.apple.com/")
-        comps?.queryItems = [URLQueryItem(name: "q", value: location)]
-        return comps?.url
-    }
-
-    /// Opens the Google Maps app when it's installed, otherwise Google Maps on the web.
-    static func googleMapsURL(for location: String) -> URL? {
-        var comps = URLComponents(string: "https://www.google.com/maps/search/")
-        comps?.queryItems = [URLQueryItem(name: "api", value: "1"), URLQueryItem(name: "query", value: location)]
-        return comps?.url
     }
 
     static func responseIcon(_ response: String) -> String {
