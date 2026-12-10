@@ -4,8 +4,27 @@ import SwiftUI
 /// around wherever the month view is scrolled, and caches them on disk.
 @MainActor
 final class EventStore: ObservableObject {
+    /// Google's calendars with any name or color Sam set in the app laid over them.
     @Published private(set) var calendars: [GCalendar] = [] {
         didSet { calendarsByID = Dictionary(calendars.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+    }
+    /// Calendars as Google sends them. Cached as they are, so a custom name or color can be undone.
+    private var googleCalendars: [GCalendar] = [] {
+        didSet { applyCalendarOverrides() }
+    }
+    /// Names Sam gave calendars in the app only, by calendar id. Google keeps its own name.
+    @Published private(set) var calendarNames: [String: String] {
+        didSet {
+            UserDefaults.standard.set(calendarNames, forKey: Keys.names)
+            applyCalendarOverrides()
+        }
+    }
+    /// Colors Sam gave calendars in the app only (hex), by calendar id.
+    @Published private(set) var calendarColors: [String: String] {
+        didSet {
+            UserDefaults.standard.set(calendarColors, forKey: Keys.colors)
+            applyCalendarOverrides()
+        }
     }
     @Published private(set) var eventsByWeek: [Date: [CalendarEvent]] = [:]
     @Published private(set) var isLoading = false
@@ -38,6 +57,8 @@ final class EventStore: ObservableObject {
         static let order = "calendarOrder"
         static let more = "moreCalendarIDs"
         static let quick = "quickCalendarIDs"
+        static let names = "calendarNames"
+        static let colors = "calendarColors"
         static let lastSynced = "lastSynced"
         /// The zone floating events were last moved to in Google.
         static let refloatedZone = "refloatedZone"
@@ -73,6 +94,8 @@ final class EventStore: ObservableObject {
         calendarOrder = UserDefaults.standard.stringArray(forKey: Keys.order) ?? []
         moreCalendarIDs = Set(UserDefaults.standard.stringArray(forKey: Keys.more) ?? [])
         quickCalendarIDs = Set(UserDefaults.standard.stringArray(forKey: Keys.quick) ?? [])
+        calendarNames = UserDefaults.standard.dictionary(forKey: Keys.names) as? [String: String] ?? [:]
+        calendarColors = UserDefaults.standard.dictionary(forKey: Keys.colors) as? [String: String] ?? [:]
         lastSynced = UserDefaults.standard.object(forKey: Keys.lastSynced) as? Date
         loadCache()
     }
@@ -127,6 +150,44 @@ final class EventStore: ObservableObject {
 
     var mainCalendars: [GCalendar] { orderedCalendars.filter { !moreCalendarIDs.contains($0.id) } }
     var moreCalendars: [GCalendar] { orderedCalendars.filter { moreCalendarIDs.contains($0.id) } }
+
+    /// The name Google has for a calendar, before any custom name.
+    func googleName(of id: String) -> String? {
+        googleCalendars.first { $0.id == id }?.name
+    }
+
+    /// Sets or, with nil or blank, clears a calendar's in-app name.
+    func setCustomName(_ name: String?, for id: String) {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        calendarNames[id] = trimmed.isEmpty || trimmed == googleName(of: id) ? nil : trimmed
+    }
+
+    /// Sets or, with nil, clears a calendar's in-app color.
+    func setCustomColor(_ hex: String?, for id: String) {
+        calendarColors[id] = hex
+    }
+
+    func moveCalendar(_ id: String, toMore: Bool) {
+        var main = mainCalendars.map(\.id).filter { $0 != id }
+        var more = moreCalendars.map(\.id).filter { $0 != id }
+        if toMore { more.insert(id, at: 0) } else { main.append(id) }
+        arrangeCalendars(main: main, more: more)
+    }
+
+    private func applyCalendarOverrides() {
+        calendars = googleCalendars.map { c in
+            let hex = calendarColors[c.id]
+            return GCalendar(
+                id: c.id,
+                name: calendarNames[c.id] ?? c.name,
+                backgroundHex: hex ?? c.backgroundHex,
+                foregroundHex: hex.map(UIColor.readableTextHex(on:)) ?? c.foregroundHex,
+                isPrimary: c.isPrimary,
+                selectedInGoogle: c.selectedInGoogle,
+                accessRole: c.accessRole
+            )
+        }
+    }
 
     /// Saves a new arrangement from the side menu: the main list, then the More section.
     func arrangeCalendars(main: [String], more: [String]) {
@@ -596,7 +657,7 @@ final class EventStore: ObservableObject {
     }
 
     func clear() {
-        calendars = []
+        googleCalendars = []
         chunks = [:]
         freshChunks = []
         localEdits = []
@@ -615,7 +676,7 @@ final class EventStore: ObservableObject {
             async let list = api.calendars()
             async let colors = api.eventColors()
             let (newCalendars, newPalette) = try await (list, colors)
-            calendars = newCalendars
+            googleCalendars = newCalendars
             palette = newPalette
             calendarsLoaded = true
             if !UserDefaults.standard.bool(forKey: Keys.hiddenInitialized) {
@@ -768,7 +829,7 @@ final class EventStore: ObservableObject {
     private func loadCache() {
         guard let data = try? Data(contentsOf: Self.cacheURL),
               let cache = try? JSONDecoder().decode(Cache.self, from: data) else { return }
-        calendars = cache.calendars
+        googleCalendars = cache.calendars
         palette = cache.palette
         if cache.timeZone == TimeZone.current.identifier { chunks = cache.chunks }
         // Cached calendars are good enough to start fetching events with.
@@ -777,7 +838,7 @@ final class EventStore: ObservableObject {
     }
 
     private func saveCache() {
-        guard let data = try? JSONEncoder().encode(Cache(calendars: calendars, palette: palette, chunks: chunks, timeZone: TimeZone.current.identifier)) else { return }
+        guard let data = try? JSONEncoder().encode(Cache(calendars: googleCalendars, palette: palette, chunks: chunks, timeZone: TimeZone.current.identifier)) else { return }
         let url = Self.cacheURL
         // A serial queue, so an older snapshot can never land after a newer one.
         Self.cacheQueue.async {

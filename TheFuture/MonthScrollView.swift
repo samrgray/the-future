@@ -40,6 +40,10 @@ struct MonthScrollView: View {
     @State private var menuOpen = false
     @State private var menuDragX: CGFloat = 0
     @State private var menuDragIsHorizontal: Bool?
+    /// True while a calendar is dragged in the menu, so that drag doesn't also slide the menu.
+    @State private var menuReordering = false
+    /// Where the quick calendars bar is on screen. Sideways swipes there scroll it, not the menu.
+    @State private var quickBarFrame: CGRect = .zero
     @State private var newEventDay: DaySelection?
     /// While a hold is down, and just after, taps are ignored so lifting the finger
     /// doesn't also open the day in the pane.
@@ -91,7 +95,7 @@ struct MonthScrollView: View {
                     .ignoresSafeArea()
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { screenHeight = $0 }
 
-                SettingsView(onClose: { setMenu(open: false) })
+                SettingsView(onClose: { setMenu(open: false) }, reordering: $menuReordering)
                     .environmentObject(store)
                     .environmentObject(auth)
                     .frame(width: width)
@@ -149,10 +153,12 @@ struct MonthScrollView: View {
     /// Drag right to pull the menu out, left to push it back. Only horizontal
     /// drags count, so vertical scrolling and pinching are left alone.
     private func menuDrag(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .onChanged { value in
                 if menuDragIsHorizontal == nil {
-                    menuDragIsHorizontal = abs(value.translation.width) > abs(value.translation.height) * 1.3
+                    let onQuickBar = !menuOpen && quickBarFrame.contains(value.startLocation)
+                    menuDragIsHorizontal = !menuReordering && !onQuickBar
+                        && abs(value.translation.width) > abs(value.translation.height) * 1.3
                 }
                 guard menuDragIsHorizontal == true else { return }
                 menuDragX = value.translation.width
@@ -357,44 +363,50 @@ struct MonthScrollView: View {
 
     /// Chosen calendars with checkboxes, to show or hide them without opening the menu.
     private var quickCalendarsBar: some View {
-        // Wraps onto more lines rather than scrolling sideways, since a sideways swipe opens the menu.
-        FlowLayout(spacing: 6, lineSpacing: 6) {
-            ForEach(quickCalendars) { calendar in
-                let shown = !store.hiddenCalendarIDs.contains(calendar.id)
-                Button {
-                    if shown {
-                        store.hiddenCalendarIDs.insert(calendar.id)
-                    } else {
-                        store.hiddenCalendarIDs.remove(calendar.id)
+        // One row that scrolls sideways. The menu's swipe ignores drags that start here.
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(quickCalendars) { calendar in
+                    let shown = !store.hiddenCalendarIDs.contains(calendar.id)
+                    Button {
+                        if shown {
+                            store.hiddenCalendarIDs.insert(calendar.id)
+                        } else {
+                            store.hiddenCalendarIDs.remove(calendar.id)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            CalendarCheckbox(
+                                checked: shown,
+                                color: Color(hex: calendar.backgroundHex),
+                                checkColor: Color(hex: calendar.foregroundHex)
+                            )
+                            .scaleEffect(0.85)
+                            Text(calendar.name)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(shown ? Color.primary : Color.secondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.leading, 6)
+                        .padding(.trailing, 10)
+                        .frame(height: 30)
+                        .background(Color.menuBackground, in: Capsule())
+                        .contentShape(Capsule())
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        CalendarCheckbox(
-                            checked: shown,
-                            color: Color(hex: calendar.backgroundHex),
-                            checkColor: Color(hex: calendar.foregroundHex)
-                        )
-                        .scaleEffect(0.85)
-                        Text(calendar.name)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(shown ? Color.primary : Color.secondary)
-                            .lineLimit(1)
-                    }
-                    .padding(.leading, 6)
-                    .padding(.trailing, 10)
-                    .frame(height: 30)
-                    .background(Color.menuBackground, in: Capsule())
-                    .contentShape(Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(calendar.name)
+                    .accessibilityValue(shown ? "Shown" : "Hidden")
+                    .accessibilityAddTraits(shown ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(calendar.name)
-                .accessibilityValue(shown ? "Shown" : "Hidden")
-                .accessibilityAddTraits(shown ? .isSelected : [])
             }
+            .padding(.horizontal, 12)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .frame(height: 42)
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { quickBarFrame = $0 }
+        .onDisappear { quickBarFrame = .zero }
         .background {
             Color.bottomBar
                 .overlay(alignment: .top) {
@@ -701,57 +713,3 @@ struct WeekdayHeader: View {
     }
 }
 
-
-/// Lays views out left to right, starting a new line when one runs out of room.
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 6
-    var lineSpacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
-        let width = rows.map(\.width).max() ?? 0
-        let height = rows.map(\.height).reduce(0, +) + lineSpacing * CGFloat(max(rows.count - 1, 0))
-        return CGSize(width: proposal.width ?? width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        for row in arrange(width: bounds.width, subviews: subviews) {
-            var x = bounds.minX
-            for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
-                subviews[index].place(
-                    at: CGPoint(x: x, y: y + (row.height - size.height) / 2),
-                    proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height)
-                )
-                x += min(size.width, bounds.width) + spacing
-            }
-            y += row.height + lineSpacing
-        }
-    }
-
-    private struct Row {
-        var indices: [Int] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
-    }
-
-    private func arrange(width maxWidth: CGFloat, subviews: Subviews) -> [Row] {
-        var rows: [Row] = []
-        var row = Row()
-        for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
-            let itemWidth = min(size.width, maxWidth)
-            let needed = row.indices.isEmpty ? itemWidth : row.width + spacing + itemWidth
-            if needed > maxWidth, !row.indices.isEmpty {
-                rows.append(row)
-                row = Row()
-            }
-            row.width = row.indices.isEmpty ? itemWidth : row.width + spacing + itemWidth
-            row.height = max(row.height, size.height)
-            row.indices.append(index)
-        }
-        if !row.indices.isEmpty { rows.append(row) }
-        return rows
-    }
-}

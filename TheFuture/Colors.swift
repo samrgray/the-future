@@ -15,6 +15,21 @@ extension UIColor {
         )
     }
 
+    /// Black or white, whichever reads better on a background of this hex color.
+    static func readableTextHex(on hex: String) -> String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(hex: hex).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return 0.299 * r + 0.587 * g + 0.114 * b > 0.6 ? "#1d1d1d" : "#ffffff"
+    }
+
+    /// Hex string (#rrggbb) for this color, as sRGB.
+    var hexString: String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        func byte(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", byte(r), byte(g), byte(b))
+    }
+
     /// Linear mix toward `other`. `amount` 0 keeps self, 1 gives other. Always opaque.
     func mixed(with other: UIColor, amount: CGFloat) -> UIColor {
         var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
