@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct EventDetailView: View {
     @State private var event: CalendarEvent
@@ -65,6 +66,21 @@ struct EventDetailView: View {
                             if let url = EventFormat.mapsURL(for: location) {
                                 Link(location, destination: url)
                                     .multilineTextAlignment(.leading)
+                                    .contextMenu {
+                                        Link(destination: url) {
+                                            Label("Open in Apple Maps", systemImage: "map")
+                                        }
+                                        if let google = EventFormat.googleMapsURL(for: location) {
+                                            Link(destination: google) {
+                                                Label("Open in Google Maps", systemImage: "globe")
+                                            }
+                                        }
+                                        Button {
+                                            UIPasteboard.general.string = location
+                                        } label: {
+                                            Label("Copy", systemImage: "doc.on.doc")
+                                        }
+                                    }
                             } else {
                                 Text(location)
                             }
@@ -326,6 +342,13 @@ enum EventFormat {
     static func mapsURL(for location: String) -> URL? {
         var comps = URLComponents(string: "https://maps.apple.com/")
         comps?.queryItems = [URLQueryItem(name: "q", value: location)]
+        return comps?.url
+    }
+
+    /// Opens the Google Maps app when it's installed, otherwise Google Maps on the web.
+    static func googleMapsURL(for location: String) -> URL? {
+        var comps = URLComponents(string: "https://www.google.com/maps/search/")
+        comps?.queryItems = [URLQueryItem(name: "api", value: "1"), URLQueryItem(name: "query", value: location)]
         return comps?.url
     }
 

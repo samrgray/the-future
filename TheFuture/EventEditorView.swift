@@ -25,6 +25,12 @@ struct EventEditorView: View {
     @State private var confirmingDelete = false
     @State private var choosingSaveScope = false
     @FocusState private var titleFocused: Bool
+    @FocusState private var locationFocused: Bool
+    /// Places matching what's typed in the location field.
+    @StateObject private var places = LocationSuggester()
+    /// The location last filled from a suggestion, so picking one doesn't
+    /// immediately look it up again.
+    @State private var pickedLocation: String?
     /// The live time shown over the form while a time is being dragged.
     @State private var timeScrub = TimeScrubState()
     /// Linked: changing the start moves the end too, keeping the duration.
@@ -80,6 +86,29 @@ struct EventEditorView: View {
                         .focused($titleFocused)
                         .submitLabel(.done)
                     TextField("Location", text: $draft.location)
+                        .focused($locationFocused)
+                        .submitLabel(.done)
+                        .onChange(of: draft.location) { _, text in
+                            if text == pickedLocation { return }
+                            pickedLocation = nil
+                            if locationFocused { places.search(text) }
+                        }
+                        .onChange(of: locationFocused) { _, focused in
+                            if focused {
+                                places.startNearby()
+                                if pickedLocation == nil { places.search(draft.location) }
+                            } else {
+                                places.clear()
+                            }
+                        }
+                    if locationFocused {
+                        PlaceSuggestionRows(suggestions: places.suggestions) { place in
+                            pickedLocation = place.locationText
+                            draft.location = place.locationText
+                            places.clear()
+                            locationFocused = false
+                        }
+                    }
                 }
 
                 Section {
