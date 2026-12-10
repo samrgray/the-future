@@ -33,6 +33,8 @@ struct MonthScrollView: View {
     @State private var rowHeight: CGFloat
     @State private var pinchStartHeight: CGFloat?
     @State private var topWeek: Date?
+    /// The month shown in the sticky header: the one taking up most of the visible grid.
+    @State private var headerMonth: Date?
     @State private var pane: PaneContent?
     @State private var paneHeight: PaneHeight = .medium
     /// The day whose list an event in the pane was opened from. Swiping right goes back to it.
@@ -184,6 +186,7 @@ struct MonthScrollView: View {
     private var calendarView: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                monthHeader
                 WeekdayHeader()
                 Rectangle().fill(Color.gridLine).frame(height: 0.5)
 
@@ -222,10 +225,14 @@ struct MonthScrollView: View {
                     // Snap so a week row's top edge always lands at the top, and a short flick moves about a week.
                     .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, y in
                         scrollOffset.y = y
+                        updateHeaderMonth()
                     }
                     .onScrollPhaseChange { _, phase in
                         scrollOffset.touching = phase == .interacting
-                        if phase == .idle { autoFitIfAtMonthStart() }
+                        if phase == .idle {
+                            updateHeaderMonth()
+                            autoFitIfAtMonthStart()
+                        }
                     }
                     .scrollTargetBehavior(WeekSnapBehavior(
                         offset: scrollOffset,
@@ -264,7 +271,9 @@ struct MonthScrollView: View {
             }
             .onChange(of: topWeek) { _, week in
                 if let week { store.ensureLoaded(around: week) }
+                updateHeaderMonth()
             }
+            .onChange(of: rowHeight) { updateHeaderMonth() }
             // The pane stays up at half height while the month above it scrolls and takes
             // taps, and a tap on another day or event swaps what it shows.
             .onChange(of: pane) { _, new in
@@ -301,13 +310,12 @@ struct MonthScrollView: View {
             Button {
                 jumpToToday()
             } label: {
-                Text(title)
+                Text("Today")
                     .font(.headline)
-                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .fixedSize()
             }
-            .accessibilityHint("Jumps to today")
+            .accessibilityHint("Scrolls to this week")
 
             Spacer(minLength: 0)
 
@@ -640,11 +648,30 @@ struct MonthScrollView: View {
         }
     }
 
-    private var title: String {
+    /// The month and year that take up most of the grid, pinned above the weekday names.
+    private var monthHeader: some View {
+        Text(headerTitle)
+            .font(.system(size: 19, weight: .semibold))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var headerTitle: String {
+        if let headerMonth { return headerMonth.formatted(.dateTime.month(.wide).year()) }
+        // Before the rows have been measured, name the month of the row below the top one.
         let week = topWeek ?? todayAnchor
-        // The top row is often half scrolled away, so name the month of the row below it.
         let probe = cal.date(byAdding: .day, value: 10, to: week) ?? week
         return probe.formatted(.dateTime.month(.wide).year())
+    }
+
+    /// Uses the same measure as fit month, so the header always names the month it would fit.
+    private func updateHeaderMonth() {
+        guard let month = mostlyVisibleMonth()?.start, month != headerMonth else { return }
+        headerMonth = month
     }
 
     private var pinch: PinchRecognizer {
