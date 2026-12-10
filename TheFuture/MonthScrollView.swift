@@ -14,6 +14,8 @@ enum PaneContent: Equatable {
 enum BottomBarSettings {
     /// Whether the bottom bar shows a + button for a new event.
     static let showNewEventButtonKey = "showNewEventButton"
+    /// Whether a bar of chosen calendars, each with a checkbox, sits above the bottom bar.
+    static let showQuickCalendarsKey = "showQuickCalendars"
 }
 
 /// Where each laid-out week row sits in the scroll view's visible area. A reference
@@ -57,6 +59,7 @@ struct MonthScrollView: View {
     /// When on, a scroll that settles with a month's first week at the top fits that month.
     @State private var autoFit = UserDefaults.standard.bool(forKey: "autoFitMonth")
     @AppStorage(BottomBarSettings.showNewEventButtonKey) private var showNewEventButton = true
+    @AppStorage(BottomBarSettings.showQuickCalendarsKey) private var showQuickCalendars = false
 
     private static let heightKey = "weekRowHeight"
     private static let viewportSpace = "monthViewport"
@@ -239,7 +242,15 @@ struct MonthScrollView: View {
             .toolbar(.hidden, for: .navigationBar)
             // The bar with the title and buttons sits at the bottom, within thumb reach, on a
             // solid background. The grid ends at its top edge, which fit month lines up with.
-            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    if showQuickCalendars && !quickCalendars.isEmpty {
+                        quickCalendarsBar
+                    }
+                    bottomBar
+                }
+                .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minY }) { barTop = $0 }
+            }
             .overlay(alignment: .bottom) { errorBanner }
             .onAppear {
                 rowHeight = snapped(rowHeight)
@@ -331,10 +342,61 @@ struct MonthScrollView: View {
         .padding(.horizontal, 20)
         .frame(height: 50)
         .frame(maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minY }) { barTop = $0 }
         .background {
             Color.bottomBar
                 .ignoresSafeArea(edges: .bottom)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(Color.gridLine).frame(height: 0.5)
+                }
+        }
+    }
+
+    private var quickCalendars: [GCalendar] {
+        store.orderedCalendars.filter { store.quickCalendarIDs.contains($0.id) }
+    }
+
+    /// Chosen calendars with checkboxes, to show or hide them without opening the menu.
+    private var quickCalendarsBar: some View {
+        // Wraps onto more lines rather than scrolling sideways, since a sideways swipe opens the menu.
+        FlowLayout(spacing: 6, lineSpacing: 6) {
+            ForEach(quickCalendars) { calendar in
+                let shown = !store.hiddenCalendarIDs.contains(calendar.id)
+                Button {
+                    if shown {
+                        store.hiddenCalendarIDs.insert(calendar.id)
+                    } else {
+                        store.hiddenCalendarIDs.remove(calendar.id)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        CalendarCheckbox(
+                            checked: shown,
+                            color: Color(hex: calendar.backgroundHex),
+                            checkColor: Color(hex: calendar.foregroundHex)
+                        )
+                        .scaleEffect(0.85)
+                        Text(calendar.name)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(shown ? Color.primary : Color.secondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.leading, 6)
+                    .padding(.trailing, 10)
+                    .frame(height: 30)
+                    .background(Color.menuBackground, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(calendar.name)
+                .accessibilityValue(shown ? "Shown" : "Hidden")
+                .accessibilityAddTraits(shown ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            Color.bottomBar
                 .overlay(alignment: .top) {
                     Rectangle().fill(Color.gridLine).frame(height: 0.5)
                 }
@@ -636,5 +698,60 @@ struct WeekdayHeader: View {
             }
         }
         .padding(.vertical, 6)
+    }
+}
+
+
+/// Lays views out left to right, starting a new line when one runs out of room.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let width = rows.map(\.width).max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + lineSpacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(width: bounds.width, subviews: subviews) {
+            var x = bounds.minX
+            for index in row.indices {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(
+                    at: CGPoint(x: x, y: y + (row.height - size.height) / 2),
+                    proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height)
+                )
+                x += min(size.width, bounds.width) + spacing
+            }
+            y += row.height + lineSpacing
+        }
+    }
+
+    private struct Row {
+        var indices: [Int] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arrange(width maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            let itemWidth = min(size.width, maxWidth)
+            let needed = row.indices.isEmpty ? itemWidth : row.width + spacing + itemWidth
+            if needed > maxWidth, !row.indices.isEmpty {
+                rows.append(row)
+                row = Row()
+            }
+            row.width = row.indices.isEmpty ? itemWidth : row.width + spacing + itemWidth
+            row.height = max(row.height, size.height)
+            row.indices.append(index)
+        }
+        if !row.indices.isEmpty { rows.append(row) }
+        return rows
     }
 }

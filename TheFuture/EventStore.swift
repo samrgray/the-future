@@ -19,10 +19,25 @@ final class EventStore: ObservableObject {
     @Published var hiddenCalendarIDs: Set<String> {
         didSet { UserDefaults.standard.set(Array(hiddenCalendarIDs), forKey: Keys.hidden) }
     }
+    /// Calendar ids in the order the side menu lists them. Calendars not in it go last.
+    @Published private(set) var calendarOrder: [String] {
+        didSet { UserDefaults.standard.set(calendarOrder, forKey: Keys.order) }
+    }
+    /// Calendars dragged into the side menu's collapsible More section.
+    @Published private(set) var moreCalendarIDs: Set<String> {
+        didSet { UserDefaults.standard.set(Array(moreCalendarIDs), forKey: Keys.more) }
+    }
+    /// Calendars listed in the quick calendars bar below the month.
+    @Published var quickCalendarIDs: Set<String> {
+        didSet { UserDefaults.standard.set(Array(quickCalendarIDs), forKey: Keys.quick) }
+    }
 
     private enum Keys {
         static let hidden = "hiddenCalendarIDs"
         static let hiddenInitialized = "hiddenCalendarIDsInitialized"
+        static let order = "calendarOrder"
+        static let more = "moreCalendarIDs"
+        static let quick = "quickCalendarIDs"
         static let lastSynced = "lastSynced"
         /// The zone floating events were last moved to in Google.
         static let refloatedZone = "refloatedZone"
@@ -55,6 +70,9 @@ final class EventStore: ObservableObject {
         self.api = api
         rules = SmartRules(api: api)
         hiddenCalendarIDs = Set(UserDefaults.standard.stringArray(forKey: Keys.hidden) ?? [])
+        calendarOrder = UserDefaults.standard.stringArray(forKey: Keys.order) ?? []
+        moreCalendarIDs = Set(UserDefaults.standard.stringArray(forKey: Keys.more) ?? [])
+        quickCalendarIDs = Set(UserDefaults.standard.stringArray(forKey: Keys.quick) ?? [])
         lastSynced = UserDefaults.standard.object(forKey: Keys.lastSynced) as? Date
         loadCache()
     }
@@ -93,6 +111,28 @@ final class EventStore: ObservableObject {
 
     /// Calendars the user can add events to.
     var writableCalendars: [GCalendar] { calendars.filter(\.canEdit) }
+
+    /// Calendars in the order set by dragging them in the side menu.
+    var orderedCalendars: [GCalendar] {
+        let rank = Dictionary(calendarOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        return calendars.enumerated().sorted { a, b in
+            switch (rank[a.element.id], rank[b.element.id]) {
+            case let (x?, y?): return x < y
+            case (.some, nil): return true
+            case (nil, .some): return false
+            case (nil, nil): return a.offset < b.offset
+            }
+        }.map(\.element)
+    }
+
+    var mainCalendars: [GCalendar] { orderedCalendars.filter { !moreCalendarIDs.contains($0.id) } }
+    var moreCalendars: [GCalendar] { orderedCalendars.filter { moreCalendarIDs.contains($0.id) } }
+
+    /// Saves a new arrangement from the side menu: the main list, then the More section.
+    func arrangeCalendars(main: [String], more: [String]) {
+        calendarOrder = main + more
+        moreCalendarIDs = Set(more)
+    }
 
     var defaultCalendarID: String? {
         writableCalendars.first(where: \.isPrimary)?.id ?? writableCalendars.first?.id
