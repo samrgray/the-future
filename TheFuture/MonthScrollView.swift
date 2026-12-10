@@ -669,9 +669,26 @@ struct MonthScrollView: View {
     }
 
     /// Uses the same measure as fit month, so the header always names the month it would fit.
+    /// Except that a month running off the top keeps the header while at least two of its
+    /// whole weeks (all seven days in that month) are still fully on screen.
     private func updateHeaderMonth() {
-        guard let month = mostlyVisibleMonth()?.start, month != headerMonth else { return }
+        guard let month = topMonthWithTwoFullWeeks() ?? mostlyVisibleMonth()?.start,
+              month != headerMonth else { return }
         headerMonth = month
+    }
+
+    /// The month of the top visible row's first day, if at least two of its whole weeks are fully visible.
+    private func topMonthWithTwoFullWeeks() -> Date? {
+        let viewHeight = visibleGridHeight
+        let visible = rowFrames.byWeek.filter { $0.value.maxY > 0.5 && $0.value.minY < viewHeight - 0.5 }
+        guard let top = visible.min(by: { $0.value.minY < $1.value.minY })?.key,
+              let month = cal.dateInterval(of: .month, for: top) else { return nil }
+        let fullWeeks = visible.filter { week, frame in
+            guard frame.minY >= -0.5, frame.maxY <= viewHeight + 0.5,
+                  let last = cal.date(byAdding: .day, value: 6, to: week) else { return false }
+            return month.contains(week) && month.contains(last)
+        }
+        return fullWeeks.count >= 2 ? month.start : nil
     }
 
     private var pinch: PinchRecognizer {
