@@ -32,9 +32,9 @@ struct MonthScrollView: View {
     @State private var pinchStartHeight: CGFloat?
     @State private var topWeek: Date?
     @State private var pane: PaneContent?
-    @State private var paneDetent: PresentationDetent = .medium
-    /// An event opened from inside the day list, which the pane's own state doesn't show.
-    @State private var dayListEventID: String?
+    @State private var paneHeight: PaneHeight = .medium
+    /// The day whose list an event in the pane was opened from. Swiping right goes back to it.
+    @State private var paneReturnDay: Date?
     @State private var menuOpen = false
     @State private var menuDragX: CGFloat = 0
     @State private var menuDragIsHorizontal: Bool?
@@ -111,7 +111,26 @@ struct MonthScrollView: View {
                     }
                     .offset(x: shown)
                     .simultaneousGesture(menuDrag(width: width))
+
+                // One pane for days and events, outside the menu's drag so a sideways swipe in
+                // it doesn't pull the menu out. It covers the bottom bar while it's open.
+                if pane != nil {
+                    BottomPane(
+                        height: $paneHeight,
+                        screenHeight: screenHeight,
+                        topInset: geo.safeAreaInsets.top,
+                        onClose: { pane = nil }
+                    ) {
+                        paneView
+                            .environmentObject(store)
+                    }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+                    .simultaneousGesture(paneBackSwipe)
+                    .transition(.move(edge: .bottom))
+                }
             }
+            .animation(.snappy, value: pane == nil)
         }
     }
 
@@ -229,16 +248,12 @@ struct MonthScrollView: View {
             .onChange(of: topWeek) { _, week in
                 if let week { store.ensureLoaded(around: week) }
             }
-            // One pane for days and events. It stays up at the medium height while the month
-            // behind it scrolls and takes taps, and a tap on another day or event swaps what it shows.
-            .sheet(isPresented: paneShown) {
-                paneView
-                    .presentationDetents([.medium, .large], selection: $paneDetent)
-                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-                    .presentationDragIndicator(.visible)
-                    .environmentObject(store)
+            // The pane stays up at half height while the month above it scrolls and takes
+            // taps, and a tap on another day or event swaps what it shows.
+            .onChange(of: pane) { _, new in
+                if case .event = new { return }
+                paneReturnDay = nil
             }
-            .onChange(of: pane) { _, _ in dayListEventID = nil }
             .onChange(of: menuOpen) { _, open in
                 if open { pane = nil }
             }
@@ -345,7 +360,7 @@ struct MonthScrollView: View {
     /// The event whose details are open in the pane, shown in its active state in the month.
     private var activeEventID: String? {
         if case .event(let event) = pane { return event.id }
-        return dayListEventID
+        return nil
     }
 
     /// The day whose list is open in the pane, outlined in the month.
@@ -361,18 +376,29 @@ struct MonthScrollView: View {
         return (height * scale).rounded() / scale
     }
 
-    private var paneShown: Binding<Bool> {
-        Binding(get: { pane != nil }, set: { if !$0 { pane = nil } })
+    /// An event opened from a day's list looks exactly like one tapped in the month, with
+    /// no back button. Swiping right across it goes back to the day's list instead.
+    private var paneBackSwipe: some Gesture {
+        DragGesture(minimumDistance: 20)
+            .onEnded { value in
+                guard let day = paneReturnDay,
+                      value.translation.width > 70,
+                      abs(value.translation.height) < value.translation.width * 0.7 else { return }
+                pane = .day(day)
+            }
     }
 
     @ViewBuilder
     private var paneView: some View {
         switch pane {
         case .event(let event):
-            EventDetailView(event: event)
+            EventDetailView(event: event, onClose: { pane = nil })
                 .id(event.id)
         case .day(let date):
-            DayEventsView(date: date, onOpenEvent: { dayListEventID = $0 })
+            DayEventsView(date: date, onOpenEvent: { event in
+                pane = .event(event)
+                paneReturnDay = date
+            })
                 .id(date)
         case nil:
             EmptyView()
@@ -383,9 +409,10 @@ struct MonthScrollView: View {
         if holding { return }
         if let ended = holdEndedAt, Date().timeIntervalSince(ended) < 0.4 { return }
         if pane == nil {
-            paneDetent = .medium
+            paneHeight = .medium
             revealAbovePane(content, week: week)
         }
+        paneReturnDay = nil
         pane = content
     }
 
@@ -394,8 +421,8 @@ struct MonthScrollView: View {
     private func revealAbovePane(_ content: PaneContent, week: Date) {
         guard let tapped = rowFrames.byWeek[week], let proxy = scrollProxy,
               screenHeight > 0, viewportFrame.height > 0 else { return }
-        // The medium detent covers about the bottom half of the screen.
-        let paneTop = screenHeight / 2 - viewportFrame.minY - 8
+        // The half-height pane covers the bottom half of the screen.
+        let paneTop = screenHeight - BottomPane<EmptyView>.mediumHeight(screen: screenHeight) - viewportFrame.minY - 8
         let bottom = tapped.minY + cellBottom(in: tapped.height, week: week, day: tappedDay(content, week: week))
         guard bottom > paneTop else { return }
 

@@ -65,6 +65,10 @@ extension Color {
     static let monthGap = Color.faded(.label, by: 0.91)
     /// The bottom bar's solid background, a step off the day shades.
     static let bottomBar = Color(uiColor: .secondarySystemBackground)
+    /// The bottom pane: solid white in light mode, the system's raised dark gray in dark mode.
+    static let paneBackground = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(hex: "#1C1C1E") : .white
+    })
     static let gridLine = Color.faded(.label, by: 0.85)
     static let dimmedText = Color.faded(.label, by: 0.5)
     /// Side menu background: a step darker (light mode) or lighter (dark mode)

@@ -3,8 +3,8 @@ import SwiftUI
 /// Every event on one day, opened from a day cell or "+N more".
 struct DayEventsView: View {
     let date: Date
-    /// Called with an event's id when its details open from this list, and nil when they close.
-    var onOpenEvent: (String?) -> Void = { _ in }
+    /// Called when an event in the list is tapped; the pane then shows that event's details.
+    var onOpenEvent: (CalendarEvent) -> Void = { _ in }
 
     @EnvironmentObject private var store: EventStore
     @State private var adding = false
@@ -16,12 +16,11 @@ struct DayEventsView: View {
                 if events.isEmpty {
                     Text("No events")
                         .foregroundStyle(Color.dimmedText)
+                        .listRowBackground(Color.clear)
                 }
                 ForEach(events) { event in
-                    NavigationLink {
-                        EventDetailView(event: event)
-                            .onAppear { onOpenEvent(event.id) }
-                            .onDisappear { onOpenEvent(nil) }
+                    Button {
+                        onOpenEvent(event)
                     } label: {
                         HStack(spacing: 12) {
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
@@ -39,12 +38,20 @@ struct DayEventsView: View {
                                     .font(.caption)
                                     .foregroundStyle(Color.dimmedText)
                             }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Color.faded(.label, by: 0.7))
                         }
                         .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.clear)
                 }
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .navigationTitle(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -58,6 +65,7 @@ struct DayEventsView: View {
                     .disabled(store.defaultCalendarID == nil)
                 }
             }
+            .containerBackground(Color.paneBackground, for: .navigation)
             .sheet(isPresented: $adding) {
                 if let calendarID = store.defaultCalendarID {
                     EventEditorView(newOn: date, calendarID: calendarID)

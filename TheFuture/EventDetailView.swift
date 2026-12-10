@@ -6,7 +6,8 @@ struct EventDetailView: View {
     @AppStorage(MapsApp.storageKey) private var mapsApp: MapsApp = .apple
 
     @EnvironmentObject private var store: EventStore
-    @Environment(\.dismiss) private var dismiss
+    /// Closes the pane showing these details, as after the event is deleted.
+    var onClose: () -> Void = {}
     @State private var notes: AttributedString?
     @State private var editing = false
     @State private var deleted = false
@@ -17,8 +18,9 @@ struct EventDetailView: View {
     @State private var responseError: String?
     @AppStorage("rsvpNotifiesOrganizer") private var notifyOrganizer = true
 
-    init(event: CalendarEvent) {
+    init(event: CalendarEvent, onClose: @escaping () -> Void = {}) {
         _event = State(initialValue: event)
+        self.onClose = onClose
     }
 
     var body: some View {
@@ -150,7 +152,7 @@ struct EventDetailView: View {
             Text(responseError ?? "")
         }
         .sheet(isPresented: $editing, onDismiss: {
-            if deleted { dismiss() }
+            if deleted { onClose() }
         }) {
             EventEditorView(
                 editing: event,
