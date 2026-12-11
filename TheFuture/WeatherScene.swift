@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// A week row's weather, drawn behind its events from rendered textures (wx-* in the asset
-/// catalog): a sky tint along the top of each day, sunlight with slow rays, cumulus clouds
-/// and overcast drifting through the date strip, rain falling from them, snow, fog and
+/// catalog): warm sunlight (with rays when partly cloudy), soft clouds and overcast
+/// drifting through the date strip, rain falling from them, snow, fog and
 /// storm flashes.
 ///
 /// Every kind is drawn across the whole row, then masked by a left-to-right strength
@@ -46,25 +46,22 @@ private enum Look {
     }
     typealias RGB = (Double, Double, Double)
 
-    // Sky tint along the top of each day, by kind of weather.
-    static let skyClear = Pair<RGB>(light: (0.45, 0.70, 0.98), dark: (0.14, 0.30, 0.60))
-    static let skyCloud = Pair<RGB>(light: (0.72, 0.78, 0.86), dark: (0.26, 0.30, 0.38))
-    static let skyRain = Pair<RGB>(light: (0.58, 0.64, 0.73), dark: (0.20, 0.24, 0.32))
-    static let skySnow = Pair<RGB>(light: (0.76, 0.80, 0.88), dark: (0.30, 0.32, 0.40))
-    static let skyOpacity = Pair<Double>(light: 0.75, dark: 0.6)
-    /// How far down the sky tint reaches, at most.
-    static let skyDepth: CGFloat = 58
-
-    static let sunGlow = Pair<RGB>(light: (1, 0.95, 0.80), dark: (1, 0.82, 0.5))
-    static let sunGlowOpacity = Pair<Double>(light: 0.55, dark: 0.45)
-    static let sunRays = Pair<RGB>(light: (1, 0.93, 0.72), dark: (1, 0.82, 0.5))
-    static let sunRaysOpacity = Pair<Double>(light: 0.6, dark: 0.3)
+    /// Warm light washing down from the top of sunny days.
+    static let sunWash = Pair<RGB>(light: (1, 0.72, 0.30), dark: (1, 0.68, 0.28))
+    static let sunWashOpacity = Pair<Double>(light: 0.30, dark: 0.14)
+    /// A brighter, softer spot near the top of each sunny day.
+    static let sunGlow = Pair<RGB>(light: (1, 0.85, 0.5), dark: (1, 0.80, 0.45))
+    static let sunGlowOpacity = Pair<Double>(light: 0.45, dark: 0.26)
+    /// Broad shafts, only on partly cloudy days, as light breaking through.
+    static let sunRays = Pair<RGB>(light: (1, 0.80, 0.45), dark: (1, 0.78, 0.45))
+    static let sunRaysOpacity = Pair<Double>(light: 0.45, dark: 0.26)
 
     static let cloud = Pair<RGB>(light: (1, 1, 1), dark: (0.86, 0.88, 0.92))
-    static let cloudOpacity = Pair<Double>(light: 1.0, dark: 0.75)
+    static let cloudOpacity = Pair<Double>(light: 0.6, dark: 0.3)
     static let rainCloud = Pair<RGB>(light: (0.50, 0.54, 0.60), dark: (0.40, 0.43, 0.50))
+    static let rainCloudOpacity = Pair<Double>(light: 0.55, dark: 0.45)
     static let overcast = Pair<RGB>(light: (0.92, 0.93, 0.95), dark: (0.72, 0.74, 0.78))
-    static let overcastOpacity = Pair<Double>(light: 1.0, dark: 0.7)
+    static let overcastOpacity = Pair<Double>(light: 0.6, dark: 0.3)
 
     static let rain = Pair<RGB>(light: (0.22, 0.38, 0.68), dark: (0.68, 0.78, 1.0))
     static let snow = Pair<RGB>(light: (0.60, 0.70, 0.88), dark: (1, 1, 1))
@@ -130,9 +127,13 @@ private struct WeatherRenderer {
         let grayClouds: [Double] = (0..<7).map { min(1, rain[$0] + storm[$0] * 1.3 + snow[$0] * 0.5) }
         let falling: [Double] = (0..<7).map { min(1, rain[$0] + storm[$0]) }
 
-        drawSky(&g, sun: sun, cloud: cloud, rain: rain, snow: snow, storm: storm, fog: fog, wet: wet)
+        // Rays only where some cloud is around to break the light up, not on clear or overcast days.
+        let rays: [Double] = (0..<7).map { sun[$0] * min(1, cloud[$0] * 2.5) * (1 - smooth((cloud[$0] - 0.6) / 0.3)) }
         if sun.contains(where: { $0 > 0.05 }) {
-            masked(&g, sun) { drawSun(&$0, sun) }
+            masked(&g, sun) { drawSunlight(&$0, sun) }
+        }
+        if rays.contains(where: { $0 > 0.05 }) {
+            masked(&g, rays) { drawRays(&$0, rays) }
         }
         if fog.contains(where: { $0 > 0 }) {
             masked(&g, fog) { drawFog(&$0) }
@@ -144,7 +145,7 @@ private struct WeatherRenderer {
             masked(&g, cloudy) { drawClouds(&$0, tint: Look.cloud.v(dark), opacity: Look.cloudOpacity.v(dark)) }
         }
         if grayClouds.contains(where: { $0 > 0 }) {
-            masked(&g, grayClouds) { drawClouds(&$0, tint: Look.rainCloud.v(dark), opacity: 1) }
+            masked(&g, grayClouds) { drawClouds(&$0, tint: Look.rainCloud.v(dark), opacity: Look.rainCloudOpacity.v(dark)) }
         }
         let flash = flashLevel
         if flash > 0, storm.contains(where: { $0 > 0 }) {
@@ -190,91 +191,65 @@ private struct WeatherRenderer {
 
     // MARK: Kinds
 
-    /// A tint of sky color at the top of each day, fading down, mixed by the day's weather.
-    private func drawSky(_ g: inout GraphicsContext, sun: [Double], cloud: [Double], rain: [Double],
-                         snow: [Double], storm: [Double], fog: [Double], wet: [Double]) {
-        var colors: [Look.RGB] = []
-        var alphas: [Double] = []
-        for i in 0..<7 {
-            let weights: [(Look.RGB, Double)] = [
-                (Look.skyClear.v(dark), sun[i] * (1 - wet[i])),
-                (Look.skyCloud.v(dark), max(cloud[i], fog[i]) * (1 - wet[i])),
-                (Look.skyRain.v(dark), rain[i] + storm[i]),
-                (Look.skySnow.v(dark), snow[i]),
-            ]
-            var r = 0.0, gr = 0.0, b = 0.0, total = 0.0
-            for (c, w) in weights {
-                r += c.0 * w
-                gr += c.1 * w
-                b += c.2 * w
-                total += w
-            }
-            if total > 0.001 {
-                colors.append((r / total, gr / total, b / total))
-                alphas.append(min(1, total) * Look.skyOpacity.v(dark))
-            } else {
-                colors.append((0, 0, 0))
-                alphas.append(0)
-            }
-        }
-        guard alphas.contains(where: { $0 > 0 }) else { return }
-        // A day with no sky borrows its neighbor's color at zero opacity, so the fade
-        // into it doesn't pass through gray.
-        for i in 0..<7 where alphas[i] == 0 {
-            if i > 0, alphas[i - 1] > 0 {
-                colors[i] = colors[i - 1]
-            } else if i < 6, alphas[i + 1] > 0 {
-                colors[i] = colors[i + 1]
-            }
-        }
+    /// Warm light washing down across sunny days, brightest in a soft spot near each day's top.
+    private func drawSunlight(_ g: inout GraphicsContext, _ sun: [Double]) {
+        let washDepth = height * 0.95
+        let wash = Look.sunWash.v(dark)
+        let washOpacity = Look.sunWashOpacity.v(dark)
+        g.fill(Path(CGRect(x: 0, y: 0, width: width, height: washDepth)), with: .linearGradient(
+            Gradient(stops: [
+                Gradient.Stop(color: Look.color(wash, washOpacity), location: 0),
+                Gradient.Stop(color: Look.color(wash, washOpacity * 0.5), location: 0.4),
+                Gradient.Stop(color: Look.color(wash, 0), location: 1),
+            ]),
+            startPoint: .zero, endPoint: CGPoint(x: 0, y: washDepth)
+        ))
 
-        let depth = min(height * 0.6, Look.skyDepth)
-        let w = width
-        let gradient = profile { Look.color(colors[$0], alphas[$0]) }
-        g.drawLayer { layer in
-            layer.clipToLayer { mask in
-                mask.fill(Path(CGRect(x: 0, y: 0, width: w, height: depth)), with: .linearGradient(
-                    Gradient(stops: [
-                        Gradient.Stop(color: .white, location: 0),
-                        Gradient.Stop(color: .white.opacity(0.55), location: 0.35),
-                        Gradient.Stop(color: .white.opacity(0), location: 1),
-                    ]),
-                    startPoint: .zero, endPoint: CGPoint(x: 0, y: depth)
-                ))
-            }
-            layer.fill(Path(CGRect(x: 0, y: 0, width: w, height: depth)), with: .linearGradient(
-                gradient, startPoint: .zero, endPoint: CGPoint(x: w, y: 0)
+        let glow = Look.sunGlow.v(dark)
+        let glowOpacity = Look.sunGlowOpacity.v(dark)
+        for i in 0..<7 where sun[i] > 0.05 {
+            let cx = sunX(i)
+            let cy: CGFloat = -10
+            let r = colWidth * 1.4
+            // Breathes very slowly.
+            let o = glowOpacity * (0.88 + 0.12 * sin(t * 0.3 + hash(i, 4) * 6.28))
+            g.fill(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)), with: .radialGradient(
+                Gradient(stops: [
+                    Gradient.Stop(color: Look.color(glow, o), location: 0),
+                    Gradient.Stop(color: Look.color(glow, o * 0.6), location: 0.3),
+                    Gradient.Stop(color: Look.color(glow, o * 0.2), location: 0.6),
+                    Gradient.Stop(color: Look.color(glow, 0), location: 1),
+                ]),
+                center: CGPoint(x: cx, y: cy), startRadius: 0, endRadius: r
             ))
         }
     }
 
-    /// For each sunny day, a soft glow just above the top and a fan of rays that sways and breathes.
-    private func drawSun(_ g: inout GraphicsContext, _ sun: [Double]) {
+    /// Broad soft shafts fanning down from above the top, swaying and breathing slowly.
+    private func drawRays(_ g: inout GraphicsContext, _ amounts: [Double]) {
         let rays = g.resolve(Image("wx-sunrays"))
-        let glow = Look.sunGlow.v(dark)
         let rayColor = Look.color(Look.sunRays.v(dark))
         let rayOpacity = Look.sunRaysOpacity.v(dark)
         let rayWidth = colWidth * 2.6
         let rayHeight = height * 1.15
-        for i in 0..<7 where sun[i] > 0.05 {
-            let cx = (CGFloat(i) + 0.5 + 0.18 * CGFloat(hash(i, 3) - 0.5)) * colWidth
-            let cy: CGFloat = -14
+        for i in 0..<7 where amounts[i] > 0.05 {
+            let cx = sunX(i)
             let phase = hash(i, 4) * 2 * Double.pi
-            let r = colWidth * 0.7
-            g.fill(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)), with: .radialGradient(
-                Gradient(colors: [Look.color(glow, Look.sunGlowOpacity.v(dark)), Look.color(glow, 0)]),
-                center: CGPoint(x: cx, y: cy), startRadius: 0, endRadius: r
-            ))
             let angle = Angle.degrees(3.5 * sin(t * 0.12 + phase))
-            let breathe = 0.8 + 0.2 * sin(t * 0.35 + phase)
+            let breathe = 0.75 + 0.25 * sin(t * 0.35 + phase)
             g.drawLayer { layer in
-                layer.translateBy(x: cx, y: cy)
+                layer.translateBy(x: cx, y: -14)
                 layer.rotate(by: angle)
                 layer.opacity = rayOpacity * breathe
                 layer.addFilter(.colorMultiply(rayColor))
                 layer.draw(rays, in: CGRect(x: -rayWidth / 2, y: 0, width: rayWidth, height: rayHeight))
             }
         }
+    }
+
+    /// Where a day's sun sits: near the middle, nudged a little so a run of days isn't uniform.
+    private func sunX(_ i: Int) -> CGFloat {
+        (CGFloat(i) + 0.5 + 0.18 * CGFloat(hash(i, 3) - 0.5)) * colWidth
     }
 
     /// A seamless band of cloud along the top, sliding slowly sideways.
