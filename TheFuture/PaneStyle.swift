@@ -134,3 +134,52 @@ struct PanePlainButtonStyle: ButtonStyle {
             .contentShape(Rectangle())
     }
 }
+
+/// Swiping down anywhere on a pane's scrolling content resizes or closes the pane, once
+/// the content is scrolled to its top. A drag that starts while the content is scrolled
+/// down, or that starts upward or sideways, just scrolls.
+private struct PaneScrollSwipeDown: ViewModifier {
+    @Environment(\.paneDrag) private var drag
+    /// How far the content is scrolled from its top; negative while it's pulled past it.
+    @State private var offset: CGFloat = 0
+    /// Decided once per drag: whether this drag moves the pane.
+    @State private var movesPane: Bool?
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top
+            } action: { _, new in
+                offset = new
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                    .onChanged { value in
+                        if movesPane == nil {
+                            let t = value.translation
+                            movesPane = offset <= 1 && t.height > 0 && t.height > abs(t.width)
+                        }
+                        guard movesPane == true else { return }
+                        drag?.changed(paneTravel(value.translation.height))
+                    }
+                    .onEnded { value in
+                        defer { movesPane = nil }
+                        guard movesPane == true else { return }
+                        drag?.ended(paneTravel(value.predictedEndTranslation.height))
+                    }
+            )
+    }
+
+    /// The finger's travel less what the content's own bounce already shows, so the
+    /// content under the finger moves with it, not twice as far.
+    private func paneTravel(_ translation: CGFloat) -> CGFloat {
+        max(translation + min(offset, 0), 0)
+    }
+}
+
+extension View {
+    /// Apply to a pane's ScrollView: swiping down from its top resizes or closes the pane.
+    func paneScrollSwipeDown() -> some View {
+        modifier(PaneScrollSwipeDown())
+    }
+}

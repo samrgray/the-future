@@ -33,6 +33,7 @@ struct EventDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .paneScrollSwipeDown()
         }
         .background(Color.paneBackground)
         .task(id: event) {

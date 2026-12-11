@@ -31,6 +31,7 @@ struct DayEventsView: View {
                 .padding(.bottom, 24)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .paneScrollSwipeDown()
         }
         .background(Color.paneBackground)
         .sheet(isPresented: $adding) {
