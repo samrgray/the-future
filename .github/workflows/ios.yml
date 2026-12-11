@@ -37,7 +37,7 @@ jobs:
       DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
       IPHONE_UDID: ${{ secrets.IPHONE_UDID }}
       # Set to "true" once WeatherKit is ticked for com.samrgray.thefuture in the developer portal.
-      WEATHERKIT_ON: "false"
+      WEATHERKIT_ON: "true"
     steps:
       - name: Check the App Store Connect secrets
         id: ready
