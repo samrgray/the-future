@@ -97,6 +97,12 @@ extension Color {
             ? UIColor.label.resolvedColor(with: traits).mixed(with: .black, amount: 0.84)
             : .white
     })
-    /// Today's header strip and outline. System red adapts to dark mode.
+    /// The day open in the pane: a translucent gray, so weather still shows through.
+    static let selectedDay = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.white.withAlphaComponent(0.16)
+            : UIColor.black.withAlphaComponent(0.09)
+    })
+    /// Today's dot behind the date. System red adapts to dark mode.
     static let today = Color(uiColor: .systemRed)
 }

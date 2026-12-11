@@ -105,7 +105,7 @@ struct WeekRow: View {
     let colors: (CalendarEvent) -> (background: Color, foreground: Color)
     /// The event whose details pane is open; drawn in an active state.
     var activeEventID: String? = nil
-    /// The day whose list is open in the pane; drawn with a white outline.
+    /// The day whose list is open in the pane; drawn with a solid rounded tint.
     var selectedDay: Date? = nil
     /// Daylight weather per column, drawn faintly behind the events. Empty for no forecast.
     var weather: [DayWeather?] = []
@@ -116,7 +116,6 @@ struct WeekRow: View {
     var onHoldEnded: () -> Void = {}
 
     @AppStorage(RowMetrics.eventFontKey) private var eventFont = RowMetrics.defaultEventFont
-    @Environment(\.displayScale) private var displayScale
     private let cal = Calendar.current
 
     private var fontSize: CGFloat { CGFloat(eventFont) }
@@ -127,7 +126,6 @@ struct WeekRow: View {
             let colWidth = geo.size.width / 7
             let layout = WeekLayout(events: events, weekStart: weekStart, height: height, laneHeight: laneHeight, calendar: cal)
             let gap = topGap
-            let stepX = (CGFloat(firstOfMonthCol ?? 0) * colWidth).rounded()
 
             ZStack(alignment: .topLeading) {
                 // In a week holding a 1st, the new month's days sit lower by the gap. The old
@@ -164,29 +162,17 @@ struct WeekRow: View {
                     .frame(width: geo.size.width, height: gap + height)
                 }
 
-                Path { p in
-                    let c = firstOfMonthCol ?? 0
-                    // Top edges: the old month's at 0, the new month's at the gap.
-                    if c > 0 {
-                        p.move(to: .zero)
-                        p.addLine(to: CGPoint(x: stepX, y: 0))
-                        // Close off the old month's last days above the blank space.
-                        p.move(to: CGPoint(x: 0, y: height))
-                        p.addLine(to: CGPoint(x: stepX, y: height))
-                    }
-                    p.move(to: CGPoint(x: stepX, y: gap))
-                    p.addLine(to: CGPoint(x: geo.size.width, y: gap))
-                    for i in 1..<7 {
-                        let x = (CGFloat(i) * colWidth).rounded()
-                        // The line between the months borders both, so it runs the full depth.
-                        let top: CGFloat = i <= c ? 0 : gap
-                        let bottom: CGFloat = i < c ? height : gap + height
-                        p.move(to: CGPoint(x: x, y: top))
-                        p.addLine(to: CGPoint(x: x, y: bottom))
-                    }
+                // The day open in the pane: a solid rounded tint filling its whole cell,
+                // over the weather and under the date and events.
+                if let s = selectedCol {
+                    let x0 = (CGFloat(s) * colWidth).rounded()
+                    let x1 = (CGFloat(s + 1) * colWidth).rounded()
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.selectedDay)
+                        .frame(width: x1 - x0, height: height)
+                        .offset(x: x0, y: dropY(s))
+                        .allowsHitTesting(false)
                 }
-                .stroke(Color.gridLine, lineWidth: 0.5)
-                .allowsHitTesting(false)
 
                 if let col = firstOfMonthCol {
                     // Sized so the three letters nearly fill the day's width.
@@ -201,51 +187,11 @@ struct WeekRow: View {
                         .allowsHitTesting(false)
                 }
 
-                // Today: a red header strip behind the date, under the day numbers.
-                if let t = todayCol {
-                    let x0 = (CGFloat(t) * colWidth).rounded()
-                    let x1 = (CGFloat(t + 1) * colWidth).rounded()
-                    Rectangle()
-                        .fill(Color.today)
-                        .frame(width: x1 - x0, height: RowMetrics.header)
-                        .offset(x: x0, y: dropY(t))
-                        .allowsHitTesting(false)
-                }
-
                 ForEach(0..<7, id: \.self) { i in
                     dayLabel(i)
                         .padding(.leading, 4)
                         .frame(width: colWidth, height: RowMetrics.header, alignment: .leading)
                         .offset(x: CGFloat(i) * colWidth, y: dropY(i))
-                        .allowsHitTesting(false)
-                }
-
-                // Today: a 1px red line down the cell's sides and along its bottom, joining the
-                // red strip at the top. Drawn under the events.
-                if let t = todayCol {
-                    let x0 = (CGFloat(t) * colWidth).rounded()
-                    let x1 = (CGFloat(t + 1) * colWidth).rounded()
-                    let px = 1 / displayScale
-                    let top = dropY(t) + RowMetrics.header
-                    let bottom = dropY(t) + height
-                    Path { p in
-                        p.move(to: CGPoint(x: x0 + px / 2, y: top))
-                        p.addLine(to: CGPoint(x: x0 + px / 2, y: bottom - px / 2))
-                        p.addLine(to: CGPoint(x: x1 - px / 2, y: bottom - px / 2))
-                        p.addLine(to: CGPoint(x: x1 - px / 2, y: top))
-                    }
-                    .stroke(Color.today, lineWidth: px)
-                    .allowsHitTesting(false)
-                }
-
-                // The day open in the pane: a 1px white outline around its whole cell.
-                if let s = selectedCol {
-                    let x0 = (CGFloat(s) * colWidth).rounded()
-                    let x1 = (CGFloat(s + 1) * colWidth).rounded()
-                    Rectangle()
-                        .strokeBorder(Color.white, lineWidth: 1 / displayScale)
-                        .frame(width: x1 - x0, height: height)
-                        .offset(x: x0, y: dropY(s))
                         .allowsHitTesting(false)
                 }
 
@@ -292,11 +238,6 @@ struct WeekRow: View {
         return (0..<7).first { cal.isDate(day($0), inSameDayAs: selectedDay) }
     }
 
-    /// The column of today, if this week holds it.
-    private var todayCol: Int? {
-        (0..<7).first { cal.isDateInToday(day($0)) }
-    }
-
     private var topGap: CGFloat {
         firstOfMonthCol == nil ? 0 : monthGap
     }
@@ -339,10 +280,17 @@ struct WeekRow: View {
         let date = day(i)
         let number = cal.component(.day, from: date)
         let isToday = cal.isDateInToday(date)
-        return Text("\(number)")
+        let label = Text("\(number)")
             .font(.system(size: 12, weight: isToday || number == 1 ? .semibold : .regular))
             .monospacedDigit()
             .foregroundStyle(isToday ? Color.white : Color.primary)
+        // Today: the date inside a red dot, its left edge just left of the other dates.
+        return label
+            .frame(width: isToday ? 20 : nil, height: isToday ? 20 : nil)
+            .background {
+                if isToday { Circle().fill(Color.today) }
+            }
+            .padding(.leading, isToday ? -2 : 0)
     }
 
     @ViewBuilder
