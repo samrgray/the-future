@@ -4,6 +4,8 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var store: EventStore
     @EnvironmentObject private var auth: GoogleAuth
+    @EnvironmentObject private var weather: WeatherStore
+    @AppStorage(WeatherSettings.enabledKey) private var showWeather = true
     var onClose: () -> Void = {}
     /// True while a calendar is being dragged, so the menu's own swipe stays out of it.
     @Binding var reordering: Bool
@@ -230,6 +232,7 @@ struct SettingsView: View {
                 if showQuickCalendars {
                     quickCalendarPicker
                 }
+                weatherRow
 
                 sectionLabel("Events")
                 mapsAppRow
@@ -395,6 +398,39 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 36)
+    }
+
+    /// Faint animated weather in the next two weeks' days, from where the phone is.
+    private var weatherRow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "cloud.sun")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 24)
+                Text("Weather in days")
+                    .font(.system(size: 15))
+                Spacer(minLength: 0)
+                Toggle("Weather in days", isOn: $showWeather)
+                    .labelsHidden()
+                    .tint(Color.accentColor)
+                    .scaleEffect(0.8, anchor: .trailing)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 36)
+            .accessibilityElement(children: .combine)
+            if showWeather, let problem = weather.problem {
+                Text(problem)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 50)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 4)
+            }
+        }
+        .onChange(of: showWeather) { _, on in
+            if on { weather.refreshIfStale(force: true) }
+        }
     }
 
     /// Whether the bottom bar has a + button. Holding a day starts a new event either way.

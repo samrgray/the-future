@@ -107,6 +107,8 @@ struct WeekRow: View {
     var activeEventID: String? = nil
     /// The day whose list is open in the pane; drawn with a white outline.
     var selectedDay: Date? = nil
+    /// Daylight weather per column, drawn faintly behind the events. Empty for no forecast.
+    var weather: [DayWeather?] = []
     let onSelect: (CalendarEvent) -> Void
     let onShowDay: (Date) -> Void
     /// A half-second hold anywhere in a day's column, events included.
@@ -150,6 +152,16 @@ struct WeekRow: View {
                             .offset(x: CGFloat(i) * colWidth, y: i < c ? height : 0)
                             .allowsHitTesting(false)
                     }
+                }
+
+                if !weather.isEmpty {
+                    WeatherScene(
+                        days: weather,
+                        colWidth: colWidth,
+                        height: height,
+                        tops: (0..<7).map { dropY($0) }
+                    )
+                    .frame(width: geo.size.width, height: gap + height)
                 }
 
                 Path { p in

@@ -159,7 +159,7 @@ final class BackupManager: ObservableObject {
     }
 
     private static let unsavedPrefixes = ["backup.", "google.", "com.apple", "Apple", "NS", "WebKit"]
-    private static let unsavedKeys: Set<String> = ["lastSynced", "refloatedZone", "hiddenCalendarIDsInitialized"]
+    private static let unsavedKeys: Set<String> = ["lastSynced", "refloatedZone", "hiddenCalendarIDsInitialized", "weatherCache"]
 
     /// Fetches every calendar and writes a dated backup folder into `root`.
     /// Returns a one-line summary.

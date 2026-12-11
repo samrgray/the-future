@@ -29,6 +29,8 @@ struct MonthScrollView: View {
     @EnvironmentObject private var store: EventStore
     @EnvironmentObject private var auth: GoogleAuth
     @EnvironmentObject private var backup: BackupManager
+    @EnvironmentObject private var weather: WeatherStore
+    @AppStorage(WeatherSettings.enabledKey) private var showWeather = true
     @Environment(\.displayScale) private var displayScale
 
     @State private var rowHeight: CGFloat
@@ -204,6 +206,7 @@ struct MonthScrollView: View {
                                     colors: { store.colors(for: $0) },
                                     activeEventID: activeEventID,
                                     selectedDay: selectedDay,
+                                    weather: showWeather ? weather.week(week, calendar: cal) : [],
                                     onSelect: { show(.event($0), week: week) },
                                     onShowDay: { show(.day($0), week: week) },
                                     onHoldDay: { holdDay($0) },

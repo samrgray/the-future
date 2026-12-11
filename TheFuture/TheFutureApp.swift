@@ -5,6 +5,7 @@ struct TheFutureApp: App {
     @StateObject private var auth: GoogleAuth
     @StateObject private var store: EventStore
     @StateObject private var backup: BackupManager
+    @StateObject private var weather = WeatherStore()
     /// The same backup manager, for the background task, which runs outside any view.
     private let backupTask: BackupManager
     @Environment(\.scenePhase) private var scenePhase
@@ -33,8 +34,10 @@ struct TheFutureApp: App {
             .environmentObject(auth)
             .environmentObject(store)
             .environmentObject(backup)
+            .environmentObject(weather)
             .task(id: auth.isSignedIn) {
                 if auth.isSignedIn {
+                    weather.refreshIfStale()
                     await store.start()
                     await syncRules()
                     await backup.backUpIfDue()
@@ -49,6 +52,7 @@ struct TheFutureApp: App {
                 // Also on coming back, in case the change came while suspended.
                 if phase == .active { checkTimeZone() }
                 if phase == .active, auth.isSignedIn {
+                    weather.refreshIfStale()
                     Task {
                         await store.refresh(force: false)
                         await syncRules()
