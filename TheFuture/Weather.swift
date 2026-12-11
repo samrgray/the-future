@@ -104,6 +104,48 @@ final class WeatherStore: NSObject, ObservableObject {
         }
     }
 
+    /// A made-up forecast shown instead of the real one, for previewing the scenes.
+    @Published private(set) var usingFake = false
+    private var fakeDays: [String: DayWeather] = [:]
+
+    func toggleFake() {
+        if usingFake {
+            usingFake = false
+        } else {
+            fakeDays = Self.makeFake()
+            usingFake = true
+        }
+    }
+
+    /// Eighteen days from today of plausible-looking random weather. Spells tend to last a
+    /// few days, the way real weather does, with some days in between that mix two kinds.
+    private static func makeFake() -> [String: DayWeather] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        enum Kind: CaseIterable { case sunny, partly, cloudy, rain, storm, snow, fog }
+        func r(_ a: Double, _ b: Double) -> Double { Double.random(in: a...b) }
+        var kind = Kind.allCases.randomElement()!
+        var result: [String: DayWeather] = [:]
+        for i in 0..<18 {
+            if i > 0, Double.random(in: 0...1) > 0.55 { kind = Kind.allCases.randomElement()! }
+            let windy = Double.random(in: 0...1) < 0.35
+            var d = DayWeather(wind: windy ? r(0.4, 1) : r(0, 0.25))
+            switch kind {
+            case .sunny: d.sun = r(0.85, 1); d.cloud = r(0, 0.15)
+            case .partly: d.sun = r(0.4, 0.75); d.cloud = r(0.3, 0.6)
+            case .cloudy: d.cloud = r(0.85, 1); d.sun = r(0, 0.15)
+            case .rain: d.cloud = 1; d.rain = r(0.5, 1); d.rainMm = r(2, 30); d.sun = Bool.random() ? r(0, 0.3) : 0
+            case .storm: d.cloud = 1; d.rain = 1; d.storm = r(0.6, 1); d.rainMm = r(10, 40)
+            case .snow: d.cloud = r(0.8, 1); d.snow = r(0.5, 1); d.snowCm = r(2, 25)
+            case .fog: d.fog = r(0.6, 1); d.cloud = r(0.4, 0.8)
+            }
+            if let day = cal.date(byAdding: .day, value: i, to: today) {
+                result[key(day, cal)] = d
+            }
+        }
+        return result
+    }
+
     var isEnabled: Bool {
         UserDefaults.standard.object(forKey: WeatherSettings.enabledKey) as? Bool ?? true
     }
@@ -111,6 +153,7 @@ final class WeatherStore: NSObject, ObservableObject {
     /// The week's seven days, Sunday-or-whatever first, nil where there's no forecast.
     /// Days before today get nothing, so an old cache never paints the past.
     func week(_ weekStart: Date, calendar cal: Calendar) -> [DayWeather?] {
+        let days = usingFake ? fakeDays : self.days
         guard isEnabled, !days.isEmpty else { return [] }
         let today = cal.startOfDay(for: Date())
         var result: [DayWeather?] = []

@@ -345,6 +345,15 @@ struct MonthScrollView: View {
                 .accessibilityValue(autoFit ? "Auto-fit on" : "Auto-fit off")
                 .accessibilityAction { fitMonth() }
                 .accessibilityAction(named: autoFit ? "Turn off auto-fit" : "Turn on auto-fit") { toggleAutoFit() }
+            // Swaps the real forecast for a made-up one, to preview the weather scenes.
+            // Each time it's turned on, a new one is made.
+            Button {
+                weather.toggleFake()
+            } label: {
+                Image(systemName: weather.usingFake ? "dice.fill" : "dice")
+            }
+            .accessibilityLabel("Made-up weather")
+            .accessibilityValue(weather.usingFake ? "On" : "Off")
             if showNewEventButton {
                 Button {
                     startNewEvent()

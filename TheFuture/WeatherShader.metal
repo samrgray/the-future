@@ -27,13 +27,13 @@ float gmod(float a, float b) { return a - b * floor(a / b); }
 float get(thread const Ctx &C, int k, int i) { i = clamp(i, 0, 6); return C.d[i * STRIDE + k]; }
 bool hasDay(thread const Ctx &C, int i) { return i >= 0 && i <= 6 && C.d[i * STRIDE + 11] > 0.5; }
 // Each day's value holds through the middle of its cell and eases toward its neighbor at the
-// edges. Days without a forecast neither give nor take any weather.
+// edges. A day without a forecast counts as no weather, so the forecast's first and last days
+// fade out into the days beside them instead of stopping at a hard edge.
 float prof(thread const Ctx &C, int k, float x) {
   float p = x / C.colW; int c = clamp(int(floor(p)), 0, 6); float u = p - float(c);
-  if (!hasDay(C, c)) return 0.0;
   float own = get(C, k, c); float e = 0.35;
-  if (u < e && hasDay(C, c - 1)) return mix(own, get(C, k, c - 1), 0.5 * ss(0.0, 1.0, 1.0 - u / e));
-  if (u > 1.0 - e && hasDay(C, c + 1)) return mix(own, get(C, k, c + 1), 0.5 * ss(0.0, 1.0, 1.0 - (1.0 - u) / e));
+  if (u < e && c > 0) return mix(own, get(C, k, c - 1), 0.5 * ss(0.0, 1.0, 1.0 - u / e));
+  if (u > 1.0 - e && c < 6) return mix(own, get(C, k, c + 1), 0.5 * ss(0.0, 1.0, 1.0 - (1.0 - u) / e));
   return own;
 }
 
@@ -275,7 +275,8 @@ float windA(thread const Ctx &C, float2 p){
   C.wg = wg;
   bool dark = darkMode > 0.5;
   int c = clamp(int(floor(position.x / colW)), 0, 6);
-  if (data[c * STRIDE + 11] < 0.5) return under;   // no forecast for this day (past days)
+  // A day without a forecast only shows the fade from a neighbor that has one.
+  if (!hasDay(C, c) && !hasDay(C, c - 1) && !hasDay(C, c + 1)) return under;
   // Each day's cell can sit lower than the row's top (the first days of a new month).
   float2 p = float2(position.x, position.y - data[c * STRIDE + 10]);
   float2 fragPx = position * scale;
