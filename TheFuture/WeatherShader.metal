@@ -220,9 +220,14 @@ float3 cloudLayer(thread const Ctx &C, float2 p, float cover, float seed, float 
   float m=silField(C, uv,seed)-vbias(C, p.y,uv,seed);
   // How much interior detail, and at what size, drifts slowly from place to place, and there's
   // less of it under heavy cover, so a sky full of cloud isn't one repeated texture.
-  float amp=mix(0.15,1.0,ss(0.38,0.64,gfbm(uv*0.32+float2(31.0,17.0)+seed,2)))*mix(1.0,0.55,ss(0.6,1.0,cover));
-  float sc=2.2*mix(0.7,1.3,gfbm(uv*0.28+float2(5.0,41.0)+seed,2));
-  float d=billowD(uv*sc+seed*9.0), dUp=billowD((uv+float2(0.0,-0.12))*sc+seed*9.0);
+  // Gentle ranges: always some texture, never a smooth blur, never extra lumpy.
+  float amp=mix(0.65,1.0,ss(0.35,0.65,gfbm(uv*0.32+float2(31.0,17.0)+seed,2)))*mix(1.0,0.8,ss(0.6,1.0,cover));
+  // Two fixed sizes of billow blended, rather than one size that changes from place to place:
+  // a changing size stretches the pattern where it changes fastest.
+  float wv=ss(0.35,0.65,gfbm(uv*0.28+float2(5.0,41.0)+seed,2));
+  float2 o=float2(0.0,-0.12);
+  float d=mix(billowD(uv*1.9+seed*9.0), billowD(uv*2.6+seed*9.0+13.0), wv);
+  float dUp=mix(billowD((uv+o)*1.9+seed*9.0), billowD((uv+o)*2.6+seed*9.0+13.0), wv);
   float tops=C.FLAT>0.5 ? ss(LOW*0.9,LOW*0.2,p.y) : 1.0;   // with flat bases, the lumps are on top
   float e=m+edgeD*tops*(d-0.16)*mix(0.6,1.0,amp);
   float w=0.009;   // about one pixel of the field at phone scale
