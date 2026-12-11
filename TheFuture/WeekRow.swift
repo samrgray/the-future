@@ -2,6 +2,8 @@ import SwiftUI
 
 enum RowMetrics {
     static let header: CGFloat = 22
+    /// Side menu switch: shade Saturdays and Sundays a step off the weekdays.
+    static let shadeWeekendsKey = "shadeWeekends"
     /// Event text size in the month grid, set in the side menu.
     static let eventFontKey = "eventFontSize"
     static let defaultEventFont: Double = 10
@@ -116,6 +118,7 @@ struct WeekRow: View {
     var onHoldEnded: () -> Void = {}
 
     @AppStorage(RowMetrics.eventFontKey) private var eventFont = RowMetrics.defaultEventFont
+    @AppStorage(RowMetrics.shadeWeekendsKey) private var shadeWeekends = true
     private let cal = Calendar.current
 
     private var fontSize: CGFloat { CGFloat(eventFont) }
@@ -142,14 +145,22 @@ struct WeekRow: View {
                 }
                 .frame(height: gap + height, alignment: .top)
 
-                // Tint the gap on both sides of the step, so the divide between months is clear.
+                // Tint the gap on both sides of the step, so the divide between months is clear:
+                // one rounded block under the old month's last days, one above the new month.
                 if let c = firstOfMonthCol {
-                    ForEach(0..<7, id: \.self) { i in
-                        Color.monthGap
-                            .frame(width: colWidth, height: gap)
-                            .offset(x: CGFloat(i) * colWidth, y: i < c ? height : 0)
+                    let stepX = (CGFloat(c) * colWidth).rounded()
+                    if c > 0 {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.monthGap)
+                            .frame(width: stepX, height: gap)
+                            .offset(y: height)
                             .allowsHitTesting(false)
                     }
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.monthGap)
+                        .frame(width: geo.size.width - stepX, height: gap)
+                        .offset(x: stepX)
+                        .allowsHitTesting(false)
                 }
 
                 if !weather.isEmpty {
@@ -273,7 +284,7 @@ struct WeekRow: View {
     }
 
     private func dayBackground(_ i: Int) -> Color {
-        cal.isDateInWeekend(day(i)) ? .weekendBackground : .weekdayBackground
+        shadeWeekends && cal.isDateInWeekend(day(i)) ? .weekendBackground : .weekdayBackground
     }
 
     private func dayLabel(_ i: Int) -> some View {

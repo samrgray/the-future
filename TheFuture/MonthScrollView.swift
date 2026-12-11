@@ -14,6 +14,8 @@ enum PaneContent: Equatable {
 enum BottomBarSettings {
     /// Whether the bottom bar shows a + button for a new event.
     static let showNewEventButtonKey = "showNewEventButton"
+    /// The bottom bar's height, shared by the side menu's tab bar so they line up.
+    static let height: CGFloat = 40
     /// Whether a bar of chosen calendars, each with a checkbox, sits above the bottom bar.
     static let showQuickCalendarsKey = "showQuickCalendars"
 }
@@ -324,16 +326,12 @@ struct MonthScrollView: View {
 
             Spacer(minLength: 0)
 
-            if store.isLoading {
-                ProgressView()
-            }
             // Tap to fit the month in view. Hold to turn auto-fit on or off; a dot shows it's on.
             Image(systemName: "rectangle.expand.vertical")
-                .foregroundStyle(Color.accentColor)
                 .overlay(alignment: .topTrailing) {
                     if autoFit {
                         Circle()
-                            .fill(Color.accentColor)
+                            .fill(Color.primary)
                             .frame(width: 6, height: 6)
                             .offset(x: 5, y: -3)
                     }
@@ -358,8 +356,11 @@ struct MonthScrollView: View {
             }
         }
         .font(.system(size: 19, weight: .medium))
+        // White items in dark mode, black in light mode, rather than the blue accent.
+        .tint(.primary)
+        .foregroundStyle(.primary)
         .padding(.horizontal, 20)
-        .frame(height: 50)
+        .frame(height: BottomBarSettings.height)
         .frame(maxWidth: .infinity)
         .background {
             Color.bottomBar
@@ -671,7 +672,14 @@ struct MonthScrollView: View {
         Text(headerTitle)
             .font(.system(size: 19, weight: .semibold))
             .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
+            // A sync in progress shows as a small spinner at the header's right end.
+            .overlay(alignment: .trailing) {
+                if store.isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
             .padding(.horizontal, 12)
             .padding(.top, 4)
             .padding(.bottom, 2)

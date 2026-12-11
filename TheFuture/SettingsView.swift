@@ -18,6 +18,7 @@ struct SettingsView: View {
     @State private var syncing = false
     @AppStorage(RowMetrics.eventFontKey) private var eventFont = RowMetrics.defaultEventFont
     @AppStorage(BottomBarSettings.showNewEventButtonKey) private var showNewEventButton = true
+    @AppStorage(RowMetrics.shadeWeekendsKey) private var shadeWeekends = true
     @AppStorage(MapsApp.storageKey) private var mapsApp: MapsApp = .apple
 
     @AppStorage(BottomBarSettings.showQuickCalendarsKey) private var showQuickCalendars = false
@@ -83,7 +84,7 @@ struct SettingsView: View {
         .padding(2)
         .background(Color.menuDivider.opacity(0.6), in: Capsule())
         .padding(.horizontal, 12)
-        .frame(height: 50)
+        .frame(height: BottomBarSettings.height)
         .background(Color.menuBackground)
     }
 
@@ -214,6 +215,8 @@ struct SettingsView: View {
                     eventFontRow
                     MenuCardDivider()
                     MenuToggleRow(icon: "plus.rectangle", title: "Show + button", isOn: $showNewEventButton)
+                    MenuCardDivider()
+                    MenuToggleRow(icon: "square.split.2x1", title: "Shade weekends", isOn: $shadeWeekends)
                     MenuCardDivider()
                     weatherRow
                 }
