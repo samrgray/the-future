@@ -405,7 +405,8 @@ struct GoogleCalendarAPI: Sendable {
             floatingFlag: floating && startValue.date == nil ? true : nil,
             guestsCanInviteOthers: e.guestsCanInviteOthers ?? true,
             guestsCanSeeOtherGuests: e.guestsCanSeeOtherGuests ?? true,
-            guestsCanModify: e.guestsCanModify ?? false
+            guestsCanModify: e.guestsCanModify ?? false,
+            colorId: e.colorId
         )
     }
 }

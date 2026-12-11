@@ -47,6 +47,8 @@ struct EventDraft: Equatable {
     var guestsCanModify = false
     var guestsCanInviteOthers = true
     var guestsCanSeeOtherGuests = true
+    /// Google's colorId for the event's own color; nil uses the calendar's.
+    var colorID: String? = nil
 
     private static var cal: Calendar { Calendar.current }
 
@@ -109,6 +111,7 @@ struct EventDraft: Equatable {
         guestsCanModify = event.guestsCanModify ?? false
         guestsCanInviteOthers = event.guestsCanInviteOthers ?? true
         guestsCanSeeOtherGuests = event.guestsCanSeeOtherGuests ?? true
+        colorID = event.colorId
         if let lines = event.recurrence {
             recurrence = Recurrence(lines: lines, start: event.start, calendar: cal)
             recurrenceExtras = lines.filter { !$0.uppercased().hasPrefix("RRULE:") }
@@ -222,6 +225,11 @@ struct EventDraft: Equatable {
         if !patching || guestsCanModify != original?.guestsCanModify { body["guestsCanModify"] = guestsCanModify }
         if !patching || guestsCanInviteOthers != original?.guestsCanInviteOthers { body["guestsCanInviteOthers"] = guestsCanInviteOthers }
         if !patching || guestsCanSeeOtherGuests != original?.guestsCanSeeOtherGuests { body["guestsCanSeeOtherGuests"] = guestsCanSeeOtherGuests }
+
+        // Null clears the event's own color, so it takes its calendar's again.
+        if colorID != original?.colorID, patching || colorID != nil {
+            body["colorId"] = colorID.map { $0 as Any } ?? NSNull()
+        }
 
         // Google can't float a time, so the app marks it and reads it as local.
         if patching ? isFloating != original?.isFloating : isFloating && !isAllDay {

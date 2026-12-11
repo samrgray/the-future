@@ -26,6 +26,8 @@ struct SmartRule: Codable, Equatable {
     var endTimeZone: String?
     /// Floating time: occurrences keep their clock time on the iPhone's zone.
     var isFloating: Bool?
+    /// Google's colorId for the occurrences; nil uses the calendar's color.
+    var colorID: String?
 
     /// The first slot's date: the start's day on the rule's own clock, as a
     /// day on this device's calendar, which slots are counted in.
@@ -56,6 +58,7 @@ struct SmartRule: Codable, Equatable {
         allDayDays = max(1, cal.dayCount(from: draft.start, to: draft.end) + 1)
         calendarID = draft.calendarID
         generatedThrough = nil
+        colorID = draft.colorID
         if !draft.isAllDay {
             startTimeZone = draft.startTimeZoneID
             endTimeZone = draft.endTimeZoneID
@@ -86,6 +89,7 @@ struct SmartRule: Codable, Equatable {
         }
         var draft = EventDraft(title: title, isAllDay: isAllDay, start: start, end: end,
                                calendarID: calendarID, location: location, notes: notes)
+        draft.colorID = colorID
         if !isAllDay {
             draft.startTimeZoneID = zone.identifier
             draft.endTimeZoneID = endTimeZone.flatMap { TimeZone(identifier: $0)?.identifier } ?? zone.identifier

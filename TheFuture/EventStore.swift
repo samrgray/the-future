@@ -133,6 +133,9 @@ final class EventStore: ObservableObject {
     }
 
     func colors(for event: CalendarEvent) -> (background: Color, foreground: Color) {
+        if let own = GoogleEventColor.with(id: event.colorId) {
+            return (own.color, Color(hex: own.textHex))
+        }
         if let bg = event.backgroundHex {
             return (Color(hex: bg), Color(hex: event.foregroundHex ?? "#ffffff"))
         }
@@ -303,6 +306,7 @@ final class EventStore: ObservableObject {
         if draft.title != originalDraft.title { updated.title = draft.title }
         if draft.location != originalDraft.location { updated.location = draft.location }
         if draft.notes != originalDraft.notes { updated.notes = draft.notes }
+        if draft.colorID != originalDraft.colorID { updated.colorID = draft.colorID }
         let guestsChanged = draft.guestsChanged(from: originalDraft)
         if guestsChanged { updated.guests = seriesDraft.applyingGuestChanges(from: originalDraft, to: draft) }
         if draft.guestsCanModify != originalDraft.guestsCanModify { updated.guestsCanModify = draft.guestsCanModify }
@@ -463,6 +467,7 @@ final class EventStore: ObservableObject {
             source.raw[key] = value
         }
         source.raw["location"] = newDraft.location
+        source.raw["colorId"] = newDraft.colorID
         // Untouched notes keep Google's formatting.
         if draft.notes == originalDraft.notes {
             source.raw["description"] = originalDescription

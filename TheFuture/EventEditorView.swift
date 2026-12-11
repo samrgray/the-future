@@ -216,6 +216,10 @@ struct EventEditorView: View {
                             .tag(calendar.id)
                         }
                     }
+                    EventColorPicker(
+                        colorID: $draft.colorID,
+                        calendarHex: store.writableCalendars.first { $0.id == draft.calendarID }?.backgroundHex ?? "#4285f4"
+                    )
                 } footer: {
                     if isRecurring {
                         Text(calendarChanged

@@ -65,6 +65,9 @@ struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
     var guestsCanInviteOthers: Bool? = nil
     var guestsCanSeeOtherGuests: Bool? = nil
     var guestsCanModify: Bool? = nil
+    /// Google's colorId ("1"–"11") when the event has its own color
+    /// instead of its calendar's. See GoogleEventColor.
+    var colorId: String? = nil
 
     /// The calendar owner's own entry on the guest list, if they were invited.
     var selfAttendee: Attendee? { attendees.first(where: \.isSelf) }
