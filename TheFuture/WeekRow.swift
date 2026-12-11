@@ -107,7 +107,7 @@ struct WeekRow: View {
     let colors: (CalendarEvent) -> (background: Color, foreground: Color)
     /// The event whose details pane is open; drawn in an active state.
     var activeEventID: String? = nil
-    /// The day whose list is open in the pane; drawn with a solid rounded tint.
+    /// The day whose list is open in the pane; its date gets a black or white badge.
     var selectedDay: Date? = nil
     /// Daylight weather per column, drawn faintly behind the events. Empty for no forecast.
     var weather: [DayWeather?] = []
@@ -173,18 +173,6 @@ struct WeekRow: View {
                         tops: (0..<7).map { dropY($0) }
                     )
                     .frame(width: geo.size.width, height: gap + height)
-                }
-
-                // The day open in the pane: a solid rounded tint filling its whole cell,
-                // over the weather and under the date and events.
-                if let s = selectedCol {
-                    let x0 = (CGFloat(s) * colWidth).rounded()
-                    let x1 = (CGFloat(s + 1) * colWidth).rounded()
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.selectedDay)
-                        .frame(width: x1 - x0, height: height)
-                        .offset(x: x0, y: dropY(s))
-                        .allowsHitTesting(false)
                 }
 
                 if let col = firstOfMonthCol {
@@ -293,18 +281,26 @@ struct WeekRow: View {
         let date = day(i)
         let number = cal.component(.day, from: date)
         let isToday = cal.isDateInToday(date)
-        let label = Text("\(number)")
-            .font(.system(size: 12, weight: isToday || number == 1 ? .semibold : .regular))
+        let isSelected = i == selectedCol
+        // Today: a red rounded rectangle behind the date. The day open in the pane: the same
+        // shape in black (light mode) or white (dark mode). Today stays red when it's open.
+        let badge: Color? = isToday ? .today : (isSelected ? .primary : nil)
+        let textColor: Color = isToday ? .white : (isSelected ? Color(uiColor: .systemBackground) : .primary)
+        return Text("\(number)")
+            .font(.system(size: 12, weight: isToday || isSelected || number == 1 ? .semibold : .regular))
             .monospacedDigit()
-            .foregroundStyle(isToday ? Color.white : Color.primary)
-        // Today: the date inside a red dot, its left edge just left of the other dates.
-        return label
-            .frame(width: isToday ? 20 : nil, height: isToday ? 20 : nil)
+            .foregroundStyle(textColor)
+            // Badged dates sit in a box whose left edge is just left of the other dates.
+            .padding(.horizontal, badge == nil ? 0 : 4)
+            .frame(minWidth: badge == nil ? nil : 20, minHeight: badge == nil ? nil : 18)
             .background {
-                if isToday { Circle().fill(Color.today) }
+                if let badge {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous).fill(badge)
+                }
             }
-            .padding(.leading, isToday ? -2 : 0)
+            .padding(.leading, badge == nil ? 0 : -2)
     }
+
 
     @ViewBuilder
     private func chip(_ segment: WeekLayout.Segment) -> some View {
