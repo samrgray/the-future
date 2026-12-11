@@ -25,37 +25,69 @@ def save_rgba(lum, alpha, name):
 
 def smooth(x): x = np.clip(x, 0, 1); return x*x*(3-2*x)
 
-# --- soft cloud sprites: a smooth density field eroded by noise, not distinct puffs
-def cumulus(seed, W=480, H=190):
+# --- cloud sprites, several kinds so a sky isn't uniform
+def painted(seed, W, H, n_puffs, rad_range, erosion, blur, flat=0.8):
+    """Puffs painted back to front, each lit from above; edges eroded by noise."""
     r = np.random.default_rng(seed)
     y, x = np.mgrid[0:H, 0:W].astype(float)
-    dens = np.zeros((H, W))
-    base = H * 0.78
-    for i in range(7):
-        u = 0.25 + 0.5 * r.random()
-        hump = np.sin(np.pi * u) ** 0.8
-        rx = W * (0.08 + 0.08 * r.random())
-        ry = H * (0.14 + 0.14 * r.random()) * (0.6 + 0.5 * hump)
-        cx = W * u
-        cy = base - ry * (0.8 + 0.6 * r.random())
-        dens += np.exp(-(((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2))
-    big = fbm(H, W, 3.2, seed + 100)
-    mid = fbm(H, W, 2.4, seed + 200)
-    fine = fbm(H, W, 1.9, seed + 300)
-    dens = dens * (0.15 + 1.7 * big ** 1.3) + 0.5 * (mid - 0.5) + 0.2 * (fine - 0.5)
-    dens *= smooth((base + 10 - y) / 22)  # soft, flattish base
-    dens = gaussian_filter(dens, 1.0)
-    alpha = smooth((dens - 0.22) * 1.3) * 0.95
-    edge = np.clip(1 - np.abs(x - W / 2) / (W / 2), 0, 1)
-    alpha *= smooth(edge * 6)
-    # gentle shading: brighter on top, slightly gray underneath
-    above = gaussian_filter(np.cumsum(np.clip(dens, 0, None), axis=0) / H, 6)
-    lum = 1.0 - 0.32 * above / max(above.max(), 1e-6) + 0.10 * (fine - 0.5)
-    return np.clip(lum, 0, 1), alpha
+    C = np.zeros((H, W)); A = np.zeros((H, W))
+    base = H * flat
+    n = fbm(H, W, 2.6, seed + 100)
+    puffs = []
+    for i in range(n_puffs):
+        u = 0.2 + 0.6 * r.random()
+        hump = np.sin(np.pi * (u - 0.2) / 0.6) ** 0.9
+        rad = H * (rad_range[0] + (rad_range[1] - rad_range[0]) * r.random()) * (0.5 + 0.6 * hump)
+        cy = base - rad * 0.5 - H * 0.35 * hump * r.random() ** 0.8
+        puffs.append((cy, W * u, rad))
+    puffs.sort()
+    for cy, cx, rad in puffs:
+        d = np.sqrt(((x - cx) / 1.25) ** 2 + (y - cy) ** 2) / rad
+        a = smooth((1.0 - d) * 1.6 + (n - 0.5) * erosion)
+        light = np.clip(0.95 - 0.28 * (y - cy) / rad, 0.6, 1.0)
+        C = C * (1 - a) + light * a
+        A = A + a * (1 - A)
+    lum = np.where(A > 1e-4, C / np.maximum(A, 1e-4), 1.0)
+    A *= smooth((base + 6 - y) / 14)
+    fine = fbm(H, W, 2.0, seed + 500)
+    A = np.clip(A * (0.8 + 0.4 * fine), 0, 1)
+    wl = gaussian_filter(lum * A, blur); wa = gaussian_filter(A, blur)
+    lum = np.where(wa > 1e-3, wl / np.maximum(wa, 1e-3), 1.0)
+    A = gaussian_filter(A, blur * 0.6)
+    lum = lum - 0.12 * smooth((y - base * 0.7) / (base * 0.3))  # grayer base
+    return np.clip(lum, 0, 1), A
 
-for k in range(3):
-    s, a = cumulus(k + 1)
-    save_rgba(s, a, f'cloud{k+1}.png')
+def stratus(seed, W, H):
+    """A thin, patchy layer: wide, broken up, soft."""
+    y, x = np.mgrid[0:H, 0:W].astype(float)
+    n = fbm(H, W, 2.8, seed); m = fbm(H, W, 2.0, seed + 1)
+    env = np.exp(-((y / H - 0.5) / 0.22) ** 2) * smooth((1 - np.abs(x / W - 0.5) * 2) * 3)
+    A = smooth((n * 0.8 + m * 0.4 - 0.55) * 3) * env
+    A = gaussian_filter(A, 1.5)
+    lum = 0.95 - 0.2 * (y / H) + 0.08 * (m - 0.5)
+    return np.clip(lum, 0, 1), A
+
+def cirrus(seed, W, H):
+    """Long wisps, stretched sideways."""
+    n = fbm(H, W // 6, 2.4, seed)
+    n = np.array(Image.fromarray((n * 255).astype(np.uint8)).resize((W, H), Image.BICUBIC)) / 255.0
+    y, x = np.mgrid[0:H, 0:W].astype(float)
+    shear = np.roll(n, 0)
+    env = np.exp(-((y / H - 0.5) / 0.25) ** 2) * smooth((1 - np.abs(x / W - 0.5) * 2) * 2.5)
+    A = smooth((shear - 0.5) * 3.5) * env * 0.8
+    A = gaussian_filter(A, (1, 4))
+    return np.ones_like(A), A
+
+sprites = [
+    painted(1, 480, 190, 16, (0.16, 0.26), 1.6, 2.2),
+    painted(2, 480, 190, 14, (0.18, 0.30), 1.8, 2.5),
+    painted(3, 360, 150, 9, (0.18, 0.30), 2.0, 2.0),
+    stratus(4, 600, 120),
+    cirrus(5, 600, 110),
+    painted(6, 240, 110, 6, (0.22, 0.34), 2.2, 1.8),
+]
+for k, (l, a) in enumerate(sprites):
+    save_rgba(l, a, f'cloud{k+1}.png')
 
 # --- overcast band, horizontally tileable, dense at top, soft billows toward bottom
 W, H = 1200, 150
