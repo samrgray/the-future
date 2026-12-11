@@ -44,6 +44,9 @@ struct MonthScrollView: View {
     @State private var paneHeight: PaneHeight = .medium
     /// The day whose list an event in the pane was opened from. Swiping right goes back to it.
     @State private var paneReturnDay: Date?
+    /// How far an event's details are pulled right during a swipe back to its day.
+    @State private var paneBackX: CGFloat = 0
+    @State private var paneBackSwipeIsHorizontal: Bool?
     @State private var menuOpen = false
     @State private var menuDragX: CGFloat = 0
     @State private var menuDragIsHorizontal: Bool?
@@ -467,15 +470,35 @@ struct MonthScrollView: View {
         return (height * scale).rounded() / scale
     }
 
-    /// An event opened from a day's list looks exactly like one tapped in the month, with
-    /// no back button. Swiping right across it goes back to the day's list instead.
+    /// Swiping right across an event's details pulls them aside with the finger and,
+    /// past a third of the width or on a flick, slides them off and brings in the day.
     private var paneBackSwipe: some Gesture {
-        DragGesture(minimumDistance: 20)
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { value in
+                if paneBackSwipeIsHorizontal == nil {
+                    let t = value.translation
+                    paneBackSwipeIsHorizontal = paneReturnDay != nil && t.width > 0 && t.width > abs(t.height) * 1.2
+                }
+                guard paneBackSwipeIsHorizontal == true else { return }
+                paneBackX = max(value.translation.width, 0)
+            }
             .onEnded { value in
-                guard let day = paneReturnDay,
-                      value.translation.width > 70,
-                      abs(value.translation.height) < value.translation.width * 0.7 else { return }
-                pane = .day(day)
+                defer { paneBackSwipeIsHorizontal = nil }
+                guard paneBackSwipeIsHorizontal == true, let day = paneReturnDay else { return }
+                let width = max(viewportFrame.width, 1)
+                let goes = value.translation.width > width / 3 || value.predictedEndTranslation.width > width * 0.6
+                guard goes else {
+                    withAnimation(.snappy) { paneBackX = 0 }
+                    return
+                }
+                withAnimation(.easeOut(duration: 0.16)) {
+                    paneBackX = width
+                } completion: {
+                    // The event leaves at once (it's already off to the right) as the day
+                    // slides in from the left; the offset resets for the next event.
+                    withAnimation(.snappy(duration: 0.28)) { pane = .day(day) }
+                    paneBackX = 0
+                }
             }
     }
 
@@ -485,12 +508,17 @@ struct MonthScrollView: View {
         case .event(let event):
             EventDetailView(event: event, onClose: { pane = nil })
                 .id(event.id)
+                .offset(x: paneBackX)
+                .transition(.identity)
         case .day(let date):
             DayEventsView(date: date, onOpenEvent: { event in
                 pane = .event(event)
                 paneReturnDay = date
             })
                 .id(date)
+                // Slides in from the left after a swipe back from an event. Other changes
+                // aren't animated, so it appears in place.
+                .transition(.move(edge: .leading))
         case nil:
             EmptyView()
         }
@@ -508,7 +536,13 @@ struct MonthScrollView: View {
             paneHeight = .medium
             revealAbovePane(content, week: week)
         }
-        paneReturnDay = nil
+        // Swiping right on an event shows its day: the day it was tapped on, or for an
+        // event that started in an earlier week, the first day of the tapped week.
+        if case .event(let event) = content {
+            paneReturnDay = max(cal.startOfDay(for: event.start), week)
+        } else {
+            paneReturnDay = nil
+        }
         pane = content
     }
 
