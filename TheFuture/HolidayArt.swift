@@ -46,7 +46,8 @@ struct HolidayArt: View {
         switch holiday {
         // Rendered in 3D and lit by shaders: shown at full strength.
         case .christmas, .hanukkah, .christmasEve, .halloween, .lunarNewYear, .valentines,
-             .stPatricks, .mothersDay, .memorialDay, .fathersDay, .independenceDay, .laborDay, .thanksgiving: return 1
+             .stPatricks, .mothersDay, .memorialDay, .fathersDay, .independenceDay, .laborDay, .thanksgiving,
+             .newYearsEve, .juneteenth, .presidentsDay: return 1
         case .mlkDay, .easter: return dark ? 0.7 : 0.62
         default: return dark ? 0.62 : 0.5
         }
@@ -64,18 +65,18 @@ private struct HolidayScene {
     func draw(_ holiday: Holiday) {
         switch holiday {
         case .newYearsDay: confetti()
-        case .newYearsEve: fireworks([gold, silver, gold.opacity(0.8)], bursts: 3)
+        case .newYearsEve: glowFireworks([rgb(1, 0.78, 0.3), rgb(1, 0.95, 0.8), rgb(1, 0.65, 0.2)])
         case .mlkDay: doves()
         case .lunarNewYear: lanterns()
         case .valentines: hearts()
-        case .presidentsDay: twinklingStars()
+        case .presidentsDay: wavingFlag()
         case .stPatricks: shamrockSprites()
         case .easter: bunny()
         case .mothersDay: flowerSprites([("HolidayTulipPink", 0.6, 0.26), ("HolidayTulipYellow", 0.74, 0.31), ("HolidayTulipRed", 0.88, 0.24)], aspect: 0.4)
         case .fathersDay: greetingCard()
         case .memorialDay: flowerSprites([("HolidayPoppy", 0.6, 0.24), ("HolidayPoppy", 0.75, 0.29), ("HolidayPoppy", 0.9, 0.22)], aspect: 0.65)
-        case .juneteenth: fireworks([red, gold, green], bursts: 3)
-        case .independenceDay: glowFireworks()
+        case .juneteenth: glowFireworks([rgb(1, 0.2, 0.2), rgb(1, 0.75, 0.2), rgb(0.2, 0.85, 0.35)])
+        case .independenceDay: glowFireworks([rgb(1, 0.2, 0.2), rgb(1, 1, 1), rgb(0.3, 0.5, 1)])
         case .laborDay: toolbox()
         case .halloween: halloween()
         case .thanksgiving: leafSprites()
@@ -813,8 +814,7 @@ private struct HolidayScene {
 
     /// July 4: rockets rise, burst into rings of glowing points that spread, droop and
     /// fade, in red, white and blue. Each point is lit by the glow shader.
-    private func glowFireworks() {
-        let palette = [rgb(1, 0.2, 0.2), rgb(1, 1, 1), rgb(0.3, 0.5, 1)]
+    private func glowFireworks(_ palette: [Color]) {
         let period = 3.6
         let reach = min(w, h) * 0.34
         let darkFlag = Float(dark ? 1 : 0)
@@ -847,6 +847,16 @@ private struct HolidayScene {
                 }
             }
         }
+    }
+
+    /// Presidents' Day: a small American flag on a pole at the bottom left, waving (eight
+    /// rendered frames of rippling cloth, looped).
+    private func wavingFlag() {
+        let frame = Int(floor(t * 9)) % 8
+        let image = ctx.resolve(Image("HolidayFlag\(frame)"))
+        let fh = min(h * 0.6, 40)
+        let fw = fh * 0.6813
+        ctx.draw(image, in: CGRect(x: 4, y: h - fh - 1, width: fw, height: fh))
     }
 
     private func christmas() {
