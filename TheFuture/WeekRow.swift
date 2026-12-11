@@ -138,32 +138,37 @@ struct WeekRow: View {
                 // In a week holding a 1st, the new month's days sit lower by the gap. The old
                 // month's days keep the top, with blank space below them, and the new month's
                 // name goes in the blank space above its 1st.
-                HStack(spacing: 0) {
-                    ForEach(0..<7, id: \.self) { i in
-                        dayBackground(i)
-                            .frame(width: colWidth, height: height)
-                            .contentShape(Rectangle())
-                            .onTapGesture { onShowDay(day(i)) }
-                            .offset(y: dropY(i))
+                // The cells' shade and any holiday art go in one layer, so the weather shader
+                // draws over both.
+                ZStack(alignment: .topLeading) {
+                    HStack(spacing: 0) {
+                        ForEach(0..<7, id: \.self) { i in
+                            dayBackground(i)
+                                .frame(width: colWidth, height: height)
+                                .contentShape(Rectangle())
+                                .onTapGesture { onShowDay(day(i)) }
+                                .offset(y: dropY(i))
+                        }
+                    }
+
+                    // Holiday art: over the cell's shade, under the weather (the shader draws over it), dates and events.
+                    if showHolidayArt {
+                        let hidden = HolidaySettings.hiddenSet(hiddenHolidays)
+                        ForEach(0..<7, id: \.self) { i in
+                            if let holiday = Holidays.holidays(on: day(i), calendar: cal).first(where: { !hidden.contains($0.key) }) {
+                                HolidayArt(holiday: holiday)
+                                    // Not clipped here: the art's canvas stops at the cell, except
+                                    // where it's meant to reach past it (Christmas lights).
+                                    .frame(width: colWidth, height: height)
+                                    .offset(x: CGFloat(i) * colWidth, y: dropY(i))
+                                    .allowsHitTesting(false)
+                            }
+                        }
                     }
                 }
                 .frame(height: gap + height, alignment: .top)
                 .weather(weather, colWidth: colWidth, height: height, tops: (0..<7).map { dropY($0) },
                          next: nextWeather, nextTops: (0..<7).map { gap + height + nextDropY($0) })
-
-                // Holiday art: over the cell's shade and weather, under the dates and events.
-                if showHolidayArt {
-                    let hidden = HolidaySettings.hiddenSet(hiddenHolidays)
-                    ForEach(0..<7, id: \.self) { i in
-                        if let holiday = Holidays.holidays(on: day(i), calendar: cal).first(where: { !hidden.contains($0.key) }) {
-                            HolidayArt(holiday: holiday)
-                                // Not clipped here: the art's canvas stops at the cell, except
-                                // where it's meant to reach past it (Christmas lights).
-                                .frame(width: colWidth, height: height)
-                                .offset(x: CGFloat(i) * colWidth, y: dropY(i))
-                        }
-                    }
-                }
 
                 // Tint the gap on both sides of the step, so the divide between months is clear:
                 // one block under the old month's last days, one above the new month. Only the
