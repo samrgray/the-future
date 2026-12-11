@@ -13,10 +13,11 @@ struct BottomPane<Content: View>: View {
     let screenHeight: CGFloat
     let topInset: CGFloat
     let onClose: () -> Void
+    /// Shared with the pane's sideways swipe, so one touch moves it only one way.
+    let dragClock: PaneDragClock
     @ViewBuilder let content: Content
 
     @State private var dragY: CGFloat = 0
-    @State private var dragClock = PaneDragClock()
 
     static func mediumHeight(screen: CGFloat) -> CGFloat { (screen / 2).rounded() }
 

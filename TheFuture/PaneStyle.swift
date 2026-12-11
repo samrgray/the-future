@@ -27,9 +27,25 @@ struct PaneDragActions {
     var movedRecently: Bool { Date().timeIntervalSince(clock.lastMove) < 0.35 }
 }
 
-/// A plain box, so recording each move doesn't redraw anything.
+/// A plain box shared by every drag on the pane, so recording a move doesn't redraw
+/// anything. It also locks each touch to one direction: the first 10pt of movement
+/// decide down-and-up (resize or close) or sideways (back to the day), and every
+/// gesture on the pane keeps to that for the rest of the touch.
 final class PaneDragClock {
     var lastMove = Date.distantPast
+    private(set) var axis: Axis?
+
+    /// The touch's direction, deciding it once the finger has moved far enough.
+    func axis(for translation: CGSize) -> Axis? {
+        if let axis { return axis }
+        guard hypot(translation.width, translation.height) >= 10 else { return nil }
+        let decided: Axis = abs(translation.width) > abs(translation.height) ? .horizontal : .vertical
+        axis = decided
+        return decided
+    }
+
+    /// Called as a touch ends, so the next one decides afresh.
+    func release() { axis = nil }
 }
 
 private struct PaneDragKey: EnvironmentKey {
@@ -45,14 +61,31 @@ extension EnvironmentValues {
 
 private struct PaneGrabArea: ViewModifier {
     @Environment(\.paneDrag) private var drag
+    /// Decided once per touch: whether it moves the pane up or down.
+    @State private var movesPane: Bool?
 
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 3, coordinateSpace: .global)
-                    .onChanged { drag?.changed($0.translation.height) }
-                    .onEnded { drag?.ended($0.predictedEndTranslation.height) }
+                    .onChanged { value in
+                        guard let drag else { return }
+                        if movesPane == nil {
+                            guard let axis = drag.clock.axis(for: value.translation) else { return }
+                            movesPane = axis == .vertical
+                        }
+                        guard movesPane == true else { return }
+                        drag.changed(value.translation.height)
+                    }
+                    .onEnded { value in
+                        defer {
+                            movesPane = nil
+                            drag?.clock.release()
+                        }
+                        guard movesPane == true else { return }
+                        drag?.ended(value.predictedEndTranslation.height)
+                    }
             )
     }
 }
@@ -166,14 +199,17 @@ private struct PaneScrollSwipeDown: ViewModifier {
                 DragGesture(minimumDistance: 8, coordinateSpace: .global)
                     .onChanged { value in
                         if movesPane == nil {
-                            let t = value.translation
-                            movesPane = offset <= 1 && t.height > 0 && t.height > abs(t.width)
+                            guard let axis = drag?.clock.axis(for: value.translation) else { return }
+                            movesPane = axis == .vertical && offset <= 1 && value.translation.height > 0
                         }
                         guard movesPane == true else { return }
                         drag?.changed(paneTravel(value.translation.height))
                     }
                     .onEnded { value in
-                        defer { movesPane = nil }
+                        defer {
+                            movesPane = nil
+                            drag?.clock.release()
+                        }
                         guard movesPane == true else { return }
                         drag?.ended(paneTravel(value.predictedEndTranslation.height))
                     }

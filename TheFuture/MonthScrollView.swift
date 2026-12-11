@@ -47,6 +47,8 @@ struct MonthScrollView: View {
     /// How far an event's details are pulled right during a swipe back to its day.
     @State private var paneBackX: CGFloat = 0
     @State private var paneBackSwipeIsHorizontal: Bool?
+    /// Locks each touch on the pane to one direction, shared with the pane's own drags.
+    @State private var paneDragClock = PaneDragClock()
     @State private var menuOpen = false
     @State private var menuDragX: CGFloat = 0
     @State private var menuDragIsHorizontal: Bool?
@@ -140,7 +142,8 @@ struct MonthScrollView: View {
                             height: $paneHeight,
                             screenHeight: screenHeight,
                             topInset: geo.safeAreaInsets.top,
-                            onClose: { pane = nil }
+                            onClose: { pane = nil },
+                            dragClock: paneDragClock
                         ) {
                             paneView
                                 .environmentObject(store)
@@ -480,14 +483,17 @@ struct MonthScrollView: View {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .onChanged { value in
                 if paneBackSwipeIsHorizontal == nil {
-                    let t = value.translation
-                    paneBackSwipeIsHorizontal = paneReturnDay != nil && t.width > 0 && t.width > abs(t.height) * 1.2
+                    guard let axis = paneDragClock.axis(for: value.translation) else { return }
+                    paneBackSwipeIsHorizontal = axis == .horizontal && paneReturnDay != nil && value.translation.width > 0
                 }
                 guard paneBackSwipeIsHorizontal == true else { return }
                 paneBackX = max(value.translation.width, 0)
             }
             .onEnded { value in
-                defer { paneBackSwipeIsHorizontal = nil }
+                defer {
+                    paneBackSwipeIsHorizontal = nil
+                    paneDragClock.release()
+                }
                 guard paneBackSwipeIsHorizontal == true, let day = paneReturnDay else { return }
                 let width = max(viewportFrame.width, 1)
                 let goes = value.translation.width > width / 3 || value.predictedEndTranslation.width > width * 0.6
