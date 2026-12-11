@@ -44,7 +44,6 @@ struct DayForecastView: View {
                 .padding(.leading, 48)
         }
         .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
         .task { await store.loadAttributionIfNeeded() }
     }
 
@@ -93,11 +92,14 @@ struct DayForecastView: View {
                 }
                 Link("Data sources", destination: store.attribution?.legal ?? Self.appleLegal)
                     .font(.caption)
+                    // Borderless keeps the tap on the link; otherwise the List row takes it.
+                    .buttonStyle(.borderless)
             }
         } else if store.source == .openMeteo {
             Link("Forecast from Open-Meteo", destination: URL(string: "https://open-meteo.com")!)
                 .font(.caption)
                 .tint(Color.dimmedText)
+                .buttonStyle(.borderless)
         }
     }
 
