@@ -144,6 +144,7 @@ struct WeekRow: View {
                     }
                 }
                 .frame(height: gap + height, alignment: .top)
+                .weather(weather, colWidth: colWidth, height: height, tops: (0..<7).map { dropY($0) })
 
                 // Tint the gap on both sides of the step, so the divide between months is clear:
                 // one block under the old month's last days, one above the new month. Only the
@@ -163,16 +164,6 @@ struct WeekRow: View {
                         .frame(width: geo.size.width - stepX, height: gap)
                         .offset(x: stepX)
                         .allowsHitTesting(false)
-                }
-
-                if !weather.isEmpty {
-                    WeatherScene(
-                        days: weather,
-                        colWidth: colWidth,
-                        height: height,
-                        tops: (0..<7).map { dropY($0) }
-                    )
-                    .frame(width: geo.size.width, height: gap + height)
                 }
 
                 if let col = firstOfMonthCol {

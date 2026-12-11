@@ -11,8 +11,27 @@ struct DayWeather: Codable, Equatable {
     var snow: Double = 0
     var storm: Double = 0
     var fog: Double = 0
+    /// Daylight wind, 0 (calm) to 1 (a gale). Leans the rain and snow and draws wind lines.
+    var wind: Double = 0
+    /// The day's forecast snowfall in cm and rain in mm, which build up at the bottom of the cell.
+    var snowCm: Double = 0
+    var rainMm: Double = 0
 
     static let none = DayWeather()
+
+    init(sun: Double = 0, cloud: Double = 0, rain: Double = 0, snow: Double = 0, storm: Double = 0,
+         fog: Double = 0, wind: Double = 0, snowCm: Double = 0, rainMm: Double = 0) {
+        self.sun = sun; self.cloud = cloud; self.rain = rain; self.snow = snow; self.storm = storm
+        self.fog = fog; self.wind = wind; self.snowCm = snowCm; self.rainMm = rainMm
+    }
+
+    // Older caches lack the newer fields; missing ones read as zero.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func v(_ k: CodingKeys) -> Double { (try? c.decodeIfPresent(Double.self, forKey: k)) ?? 0 }
+        self.init(sun: v(.sun), cloud: v(.cloud), rain: v(.rain), snow: v(.snow), storm: v(.storm),
+                  fog: v(.fog), wind: v(.wind), snowCm: v(.snowCm), rainMm: v(.rainMm))
+    }
 
     func value(_ kind: WeatherKind) -> Double {
         switch kind {
@@ -66,6 +85,9 @@ final class WeatherStore: NSObject, ObservableObject {
         let longitude: Double
         let days: [String: DayWeather]
         var source: Source?
+        /// Bumped when DayWeather gains fields, so an older cache is refetched straight away.
+        var version: Int?
+        static let currentVersion = 2
     }
 
     override init() {
@@ -77,7 +99,7 @@ final class WeatherStore: NSObject, ObservableObject {
             days = cache.days
             source = cache.source
             // A cache from before Apple Weather was added is refetched straight away.
-            lastFetch = cache.source == nil ? nil : cache.fetched
+            lastFetch = cache.source == nil || cache.version != Cache.currentVersion ? nil : cache.fetched
             lastCoordinate = CLLocationCoordinate2D(latitude: cache.latitude, longitude: cache.longitude)
         }
     }
@@ -180,7 +202,7 @@ final class WeatherStore: NSObject, ObservableObject {
         source = from
         problem = nil
         lastFetch = Date()
-        let cache = Cache(fetched: Date(), latitude: lat, longitude: lon, days: summary, source: from)
+        let cache = Cache(fetched: Date(), latitude: lat, longitude: lon, days: summary, source: from, version: Cache.currentVersion)
         if let encoded = try? JSONEncoder().encode(cache) {
             UserDefaults.standard.set(encoded, forKey: Self.cacheKey)
         }
@@ -213,6 +235,8 @@ final class WeatherStore: NSObject, ObservableObject {
                 .isolatedThunderstorms, .scatteredThunderstorms, .thunderstorms, .strongStorms,
                 .tropicalStorm, .hurricane,
             ]
+            // Liquid amount; as snow, about 1 cm per mm of water.
+            let mm = hour.precipitationAmount.converted(to: .millimeters).value
             return HourSample(
                 day: Self.key(hour.date, cal),
                 isDaylight: hour.isDaylight,
@@ -221,7 +245,10 @@ final class WeatherStore: NSObject, ObservableObject {
                 cloudCover: hour.cloudCover,
                 snowy: snowy,
                 stormy: [.isolatedThunderstorms, .scatteredThunderstorms, .thunderstorms, .strongStorms, .tropicalStorm, .hurricane].contains(c),
-                foggy: [.foggy, .haze, .smoky].contains(c)
+                foggy: [.foggy, .haze, .smoky].contains(c),
+                windKmh: hour.wind.speed.converted(to: .kilometersPerHour).value,
+                rainMm: snowy ? 0 : mm,
+                snowCm: snowy ? mm : 0
             )
         }
     }
@@ -237,7 +264,7 @@ final class WeatherStore: NSObject, ObservableObject {
         url.queryItems = [
             .init(name: "latitude", value: String(lat)),
             .init(name: "longitude", value: String(lon)),
-            .init(name: "hourly", value: "temperature_2m,precipitation_probability,weather_code,cloud_cover,snowfall,is_day"),
+            .init(name: "hourly", value: "temperature_2m,precipitation_probability,weather_code,cloud_cover,snowfall,is_day,precipitation,wind_speed_10m"),
             .init(name: "forecast_days", value: "16"),
             .init(name: "timezone", value: "auto"),
         ]
@@ -261,7 +288,11 @@ final class WeatherStore: NSObject, ObservableObject {
                 cloudCover: (Self.value(h.cloud_cover, i) ?? 0) / 100,
                 snowy: (71...77).contains(code) || code == 85 || code == 86 || snowfall > 0 || temp <= 0.5,
                 stormy: (95...99).contains(code),
-                foggy: code == 45 || code == 48
+                foggy: code == 45 || code == 48,
+                windKmh: Self.value(h.wind_speed_10m ?? [], i) ?? 0,
+                // Snowfall comes in cm; the rest of the precipitation counts as rain.
+                rainMm: max(0, (Self.value(h.precipitation ?? [], i) ?? 0) - snowfall * 0.7),
+                snowCm: snowfall
             )
         }
     }
@@ -280,6 +311,8 @@ final class WeatherStore: NSObject, ObservableObject {
         let cloud_cover: [Double?]
         let snowfall: [Double?]
         let is_day: [Int?]
+        let precipitation: [Double?]?
+        let wind_speed_10m: [Double?]?
     }
 
     /// One forecast hour, from either service.
@@ -293,14 +326,24 @@ final class WeatherStore: NSObject, ObservableObject {
         let snowy: Bool
         let stormy: Bool
         let foggy: Bool
+        var windKmh: Double = 0
+        var rainMm: Double = 0
+        var snowCm: Double = 0
     }
 
     /// Averages each day's daylight hours (overnight is ignored) into amounts of each kind.
     /// Rain or snow counts once it's likely: a 30% chance adds nothing and 70% or more counts fully.
     static func summarize(_ hours: [HourSample]) -> [String: DayWeather] {
-        struct Sum { var hours = 0.0, sun = 0.0, cloud = 0.0, rain = 0.0, snow = 0.0, storm = 0.0, fog = 0.0 }
+        struct Sum { var hours = 0.0, sun = 0.0, cloud = 0.0, rain = 0.0, snow = 0.0, storm = 0.0, fog = 0.0, wind = 0.0, rainMm = 0.0, snowCm = 0.0 }
         var sums: [String: Sum] = [:]
 
+        // What builds up counts the whole day, overnight included.
+        for h in hours {
+            var s = sums[h.day] ?? Sum()
+            s.rainMm += h.rainMm
+            s.snowCm += h.snowCm
+            sums[h.day] = s
+        }
         for h in hours where h.isDaylight {
             // No probability given: go by the conditions alone.
             let chance = h.chance >= 0 ? h.chance : (h.codeSaysWet ? 0.8 : 0)
@@ -314,6 +357,8 @@ final class WeatherStore: NSObject, ObservableObject {
             if h.snowy { s.snow += likely } else { s.rain += likely }
             if h.stormy { s.storm += max(likely, 0.5) }
             if h.foggy { s.fog += 1 }
+            // Calm below about 12 km/h, a full gale from about 45 km/h.
+            s.wind += smooth((h.windKmh - 12) / 33)
             sums[h.day] = s
         }
 
@@ -331,7 +376,11 @@ final class WeatherStore: NSObject, ObservableObject {
                 rain: amount(s.rain),
                 snow: amount(s.snow),
                 storm: amount(s.storm, floor: 0.1),
-                fog: amount(s.fog, floor: 0.2)
+                fog: amount(s.fog, floor: 0.2),
+                wind: amount(s.wind, floor: 0.1),
+                // Under a millimeter of rain or a centimeter of snow doesn't show.
+                snowCm: s.snowCm < 1 ? 0 : s.snowCm,
+                rainMm: s.rainMm < 1 ? 0 : s.rainMm
             )
         }
     }
