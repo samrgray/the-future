@@ -36,6 +36,8 @@ jobs:
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
       DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
       IPHONE_UDID: ${{ secrets.IPHONE_UDID }}
+      # Set to "true" once WeatherKit is ticked for com.samrgray.thefuture in the developer portal.
+      WEATHERKIT_ON: "false"
     steps:
       - name: Check the App Store Connect secrets
         id: ready
@@ -75,7 +77,7 @@ jobs:
                  grep -E "error:" archive.log | grep -vE "^/.*: error: " | sort -u | head -10 | while IFS= read -r l; do echo "::error::$l"; done
                  exit 1; }
           echo "BUILD=$BUILD" >> "$GITHUB_ENV"
-      - name: Turn on WeatherKit for the app ID
+      - name: Check WeatherKit for the app ID
         # The app reads Apple Weather when it's signed with the WeatherKit entitlement, and
         # falls back to Open-Meteo otherwise. The entitlement is only added once the app ID
         # has the capability, so signing never breaks if Apple refuses it.
@@ -98,15 +100,11 @@ jobs:
           caps = requests.get(f"{base}/bundleIds/{bid}/bundleIdCapabilities", headers=h).json().get("data", [])
           types = [c["attributes"].get("capabilityType") for c in caps]
           print("Capabilities:", types)
-          ok = any(t and "WEATHER" in t for t in types)
+          # The API can't turn WeatherKit on (it isn't one of its capability types), so it's
+          # ticked by hand in the developer portal; WEATHERKIT_ON says that's been done.
+          ok = any(t and "WEATHER" in t for t in types) or os.environ.get("WEATHERKIT_ON") == "true"
           if not ok:
-              r = requests.post(f"{base}/bundleIdCapabilities", headers=h, json={"data": {
-                  "type": "bundleIdCapabilities", "attributes": {"capabilityType": "WEATHERKIT"},
-                  "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid}}}}})
-              print("Enable WeatherKit:", r.status_code, r.text[:600])
-              ok = r.status_code < 300
-              if not ok:
-                  print("::warning::WeatherKit couldn't be turned on through the API; the app uses Open-Meteo.")
+              print("::notice::WeatherKit is off for this build; the app uses Open-Meteo.")
           if ok:
               with open(os.environ["GITHUB_ENV"], "a") as f:
                   f.write(f"ENTITLEMENTS={os.environ['GITHUB_WORKSPACE']}/TheFuture.entitlements\n")
