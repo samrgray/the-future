@@ -54,14 +54,16 @@ private enum Look {
     /// A brighter, softer spot near the top of each sunny day.
     static let sunGlow = Pair<RGB>(light: (1, 0.85, 0.5), dark: (1, 0.80, 0.45))
     static let sunGlowOpacity = Pair<Double>(light: 0.5, dark: 0.3)
-    /// Broad shafts, only on partly cloudy days, as light breaking through.
+    /// Broad shafts: faint on every sunny day, strongest on partly cloudy days as light breaks through.
     static let sunRays = Pair<RGB>(light: (1, 0.80, 0.45), dark: (1, 0.78, 0.45))
     static let sunRaysOpacity = Pair<Double>(light: 0.5, dark: 0.2)
 
     static let cloud = Pair<RGB>(light: (1, 1, 1), dark: (0.86, 0.88, 0.92))
     static let cloudOpacity = Pair<Double>(light: 0.7, dark: 0.16)
-    static let rainCloud = Pair<RGB>(light: (0.50, 0.54, 0.60), dark: (0.40, 0.43, 0.50))
-    static let rainCloudOpacity = Pair<Double>(light: 0.55, dark: 0.3)
+    /// Rain and storm clouds: darker in light mode, but brighter in dark mode, where a dark
+    /// cloud would vanish against the black.
+    static let rainCloud = Pair<RGB>(light: (0.50, 0.54, 0.60), dark: (0.82, 0.85, 0.92))
+    static let rainCloudOpacity = Pair<Double>(light: 0.55, dark: 0.34)
     static let overcast = Pair<RGB>(light: (0.92, 0.93, 0.95), dark: (0.72, 0.74, 0.78))
     static let overcastOpacity = Pair<Double>(light: 0.6, dark: 0.18)
 
@@ -130,13 +132,13 @@ private struct WeatherRenderer {
         let falling: [Double] = (0..<7).map { min(1, rain[$0] + storm[$0]) }
 
         let clouds = cloudLayout()
-        // Rays only where some cloud is around to break the light up, not on clear or overcast days.
-        let rays: [Double] = (0..<7).map { sun[$0] * min(1, cloud[$0] * 2.5) * (1 - smooth((cloud[$0] - 0.6) / 0.3)) }
+        // How much the light is broken up by passing clouds: some cloud, but not overcast.
+        let partly: [Double] = (0..<7).map { min(1, cloud[$0] * 2.5) * (1 - smooth((cloud[$0] - 0.6) / 0.3)) }
         if sun.contains(where: { $0 > 0.05 }) {
             masked(&g, sun) { drawSunlight(&$0, sun, cloud: cloud, clouds: clouds) }
         }
-        if rays.contains(where: { $0 > 0.05 }) {
-            masked(&g, rays) { drawRays(&$0, rays, clouds: clouds) }
+        if sun.contains(where: { $0 > 0.05 }) {
+            masked(&g, sun) { drawRays(&$0, sun, partly: partly, clouds: clouds) }
         }
         if fog.contains(where: { $0 > 0 }) {
             masked(&g, fog) { drawFog(&$0) }
@@ -229,20 +231,22 @@ private struct WeatherRenderer {
         }
     }
 
-    /// Broad soft shafts fanning down from behind the clouds. They strengthen while a cloud
-    /// sits in front of the sun and fade when it drifts clear, as light breaking through does.
-    private func drawRays(_ g: inout GraphicsContext, _ amounts: [Double], clouds: [CloudSprite]) {
+    /// Broad soft shafts fanning down from above, swaying and breathing slowly. Faint on clear
+    /// days; on partly cloudy days they strengthen while a cloud sits in front of the sun and
+    /// fade when it drifts clear, as light breaking through does.
+    private func drawRays(_ g: inout GraphicsContext, _ sun: [Double], partly: [Double], clouds: [CloudSprite]) {
         let rays = g.resolve(Image("wx-sunrays"))
         let rayColor = Look.color(Look.sunRays.v(dark))
         let rayOpacity = Look.sunRaysOpacity.v(dark)
         let rayWidth = colWidth * 2.4
         let rayHeight = height * 0.75
-        for i in 0..<7 where amounts[i] > 0.05 {
+        for i in 0..<7 where sun[i] > 0.05 {
             let cx = sunX(i)
             let phase = hash(i, 4) * 2 * Double.pi
-            let angle = Angle.degrees(3 * sin(t * 0.12 + phase))
-            let behind = cover(at: cx, clouds)
-            let opacity = rayOpacity * (0.25 + 0.75 * behind)
+            let angle = Angle.degrees(4 * sin(t * 0.13 + phase))
+            let breathe = 0.7 + 0.3 * sin(t * 0.4 + phase)
+            let behind = cover(at: cx, clouds) * partly[i]
+            let opacity = rayOpacity * (0.3 + 0.7 * behind) * breathe
             g.drawLayer { layer in
                 layer.translateBy(x: cx, y: -10)
                 layer.rotate(by: angle)
@@ -319,13 +323,12 @@ private struct WeatherRenderer {
     }
 
     /// Hairline streaks falling from the clouds, in a far and a near layer. Near drops
-    /// splash at the bottom of the cell: a small spreading ring and two flung droplets.
+    /// splash at the bottom of the cell, throwing droplets up and out.
     private func drawRain(_ g: inout GraphicsContext) {
         let drop = g.resolve(Image("wx-raindrop"))
         let bead = g.resolve(Image("wx-snowflake"))
         let color = Look.color(Look.rain.v(dark))
         g.addFilter(.colorMultiply(color))
-        var ringAlpha: [(Path, Double)] = []
         let ground = height - 2
         for d in 0..<(7 * 22) {
             let near = hash(d, 36) > 0.55
@@ -346,25 +349,23 @@ private struct WeatherRenderer {
                 g.opacity = (near ? 0.85 : 0.5) * fadeIn
                 g.draw(drop, in: CGRect(x: x - w, y: y, width: w * 2, height: length))
             } else if near {
+                // A few droplets thrown up and out, falling back under gravity.
                 let k = (phase - impact) / splashTime
                 guard k <= 1 else { continue }
-                let a = pow(1 - k, 1.5) * 0.7
-                let rw = 2 + 7 * CGFloat(k)
-                var ring = Path()
-                ring.addEllipse(in: CGRect(x: x - rw, y: ground - rw * 0.28, width: rw * 2, height: rw * 0.56))
-                ringAlpha.append((ring, a))
-                let lift = 16 * CGFloat(k * (1 - k))
-                for side in [-1.0, 1.0] {
-                    let bx = x + CGFloat(side) * (1.5 + 5 * CGFloat(k))
-                    g.opacity = a
-                    g.draw(bead, in: CGRect(x: bx - 0.8, y: ground - lift - 0.8, width: 1.6, height: 1.6))
+                let fade = pow(1 - k, 1.2)
+                for j in 0..<4 {
+                    let side: CGFloat = j % 2 == 0 ? -1 : 1
+                    let spread = CGFloat(0.5 + hash(d * 4 + j, 61))
+                    let up = CGFloat(0.6 + 0.6 * hash(d * 4 + j, 62))
+                    let kk = CGFloat(k)
+                    let bx = x + side * spread * 7 * kk
+                    let by = ground - up * 22 * kk + 26 * kk * kk
+                    guard by <= ground else { continue }
+                    let r: CGFloat = j < 2 ? 0.8 : 0.6
+                    g.opacity = 0.75 * fade
+                    g.draw(bead, in: CGRect(x: bx - r, y: by - r, width: r * 2, height: r * 2))
                 }
             }
-        }
-        g.opacity = 1
-        for (ring, a) in ringAlpha {
-            // White, since the layer's color filter tints it.
-            g.stroke(ring, with: .color(.white.opacity(a)), lineWidth: 0.6)
         }
     }
 

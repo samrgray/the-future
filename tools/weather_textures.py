@@ -43,7 +43,7 @@ def painted(seed, W, H, n_puffs, rad_range, erosion, blur, flat=0.8):
     puffs.sort()
     for cy, cx, rad in puffs:
         d = np.sqrt(((x - cx) / 1.25) ** 2 + (y - cy) ** 2) / rad
-        a = smooth((1.0 - d) * 1.6 + (n - 0.5) * erosion)
+        a = smooth((1.0 - d) * 3.2 + (n - 0.5) * erosion)
         light = np.clip(0.95 - 0.28 * (y - cy) / rad, 0.6, 1.0)
         C = C * (1 - a) + light * a
         A = A + a * (1 - A)
@@ -61,9 +61,9 @@ def stratus(seed, W, H):
     """A thin, patchy layer: wide, broken up, soft."""
     y, x = np.mgrid[0:H, 0:W].astype(float)
     n = fbm(H, W, 2.8, seed); m = fbm(H, W, 2.0, seed + 1)
-    env = np.exp(-((y / H - 0.5) / 0.22) ** 2) * smooth((1 - np.abs(x / W - 0.5) * 2) * 3)
-    A = smooth((n * 0.8 + m * 0.4 - 0.55) * 3) * env
-    A = gaussian_filter(A, 1.5)
+    env = np.exp(-((y / H - 0.5) / 0.24) ** 2) * smooth((1 - np.abs(x / W - 0.5) * 2) * 1.6)
+    A = smooth((n * 0.9 + m * 0.5 - 0.78) * 3.5) * env
+    A = gaussian_filter(A, 1.1)
     lum = 0.95 - 0.2 * (y / H) + 0.08 * (m - 0.5)
     return np.clip(lum, 0, 1), A
 
@@ -79,12 +79,12 @@ def cirrus(seed, W, H):
     return np.ones_like(A), A
 
 sprites = [
-    painted(1, 480, 190, 16, (0.16, 0.26), 1.6, 2.2),
-    painted(2, 480, 190, 14, (0.18, 0.30), 1.8, 2.5),
-    painted(3, 360, 150, 9, (0.18, 0.30), 2.0, 2.0),
+    painted(1, 480, 190, 16, (0.16, 0.26), 1.4, 1.0),
+    painted(2, 480, 190, 14, (0.18, 0.30), 1.5, 1.1),
+    painted(3, 360, 150, 9, (0.18, 0.30), 1.6, 1.0),
     stratus(4, 600, 120),
     cirrus(5, 600, 110),
-    painted(6, 240, 110, 6, (0.22, 0.34), 2.2, 1.8),
+    painted(6, 240, 110, 6, (0.22, 0.34), 1.6, 0.9),
 ]
 for k, (l, a) in enumerate(sprites):
     save_rgba(l, a, f'cloud{k+1}.png')
