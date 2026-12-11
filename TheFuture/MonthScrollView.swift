@@ -530,16 +530,15 @@ struct MonthScrollView: View {
         let bottom = tapped.minY + cellBottom(in: tapped.height, week: week, day: tappedDay(content, week: week))
         guard bottom > paneTop else { return }
 
-        // Where the row's top should land, then the anchor that puts it there: scrollTo
-        // lines up the row's point at fraction a with the view's point at fraction a.
-        let newMinY = max(tapped.minY - (bottom - paneTop), 0)
-        let visible = visibleGridHeight
-        guard visible > tapped.height else {
-            withAnimation(.snappy) { proxy.scrollTo(week, anchor: .top) }
-            return
-        }
-        let a = min(newMinY / (visible - tapped.height), 1)
-        withAnimation(.snappy) { proxy.scrollTo(week, anchor: UnitPoint(x: 0.5, y: a)) }
+        // Scroll so a whole row lands at the top, the first one far enough down to lift the
+        // tapped cell clear. Stopping between rows let the scroll position snap back to the
+        // top row's edge when the pane closed, so the month jumped down again.
+        let shift = bottom - paneTop
+        let target = rowFrames.byWeek
+            .filter { $0.value.minY >= shift - 0.5 && $0.key <= week }
+            .min { $0.value.minY < $1.value.minY }?
+            .key ?? week
+        withAnimation(.snappy) { proxy.scrollTo(target, anchor: .top) }
     }
 
     /// The day the tap was on: the day itself, or for an event the last of its days in this week.
