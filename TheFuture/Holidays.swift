@@ -9,9 +9,67 @@ enum Holiday: Equatable {
     case hanukkah(night: Int)
 }
 
+extension Holiday {
+    /// Names the holiday in the hidden list, whatever its Hanukkah night.
+    var key: String {
+        switch self {
+        case .newYearsDay: return "newYearsDay"
+        case .mlkDay: return "mlkDay"
+        case .lunarNewYear: return "lunarNewYear"
+        case .valentines: return "valentines"
+        case .presidentsDay: return "presidentsDay"
+        case .stPatricks: return "stPatricks"
+        case .easter: return "easter"
+        case .mothersDay: return "mothersDay"
+        case .memorialDay: return "memorialDay"
+        case .juneteenth: return "juneteenth"
+        case .independenceDay: return "independenceDay"
+        case .laborDay: return "laborDay"
+        case .halloween: return "halloween"
+        case .thanksgiving: return "thanksgiving"
+        case .hanukkah: return "hanukkah"
+        case .christmasEve: return "christmasEve"
+        case .christmas: return "christmas"
+        case .newYearsEve: return "newYearsEve"
+        }
+    }
+
+    /// Every holiday with art, in calendar order, for the settings page.
+    static let catalog: [(key: String, name: String, icon: String)] = [
+        ("newYearsDay", "New Year\u{2019}s Day", "party.popper"),
+        ("mlkDay", "Martin Luther King Jr. Day", "bird"),
+        ("lunarNewYear", "Lunar New Year", "lamp.ceiling"),
+        ("valentines", "Valentine\u{2019}s Day", "heart"),
+        ("presidentsDay", "Presidents\u{2019} Day", "star"),
+        ("stPatricks", "St. Patrick\u{2019}s Day", "leaf"),
+        ("easter", "Easter", "oval.portrait"),
+        ("mothersDay", "Mother\u{2019}s Day", "camera.macro"),
+        ("memorialDay", "Memorial Day", "flag"),
+        ("juneteenth", "Juneteenth", "sparkle"),
+        ("independenceDay", "Independence Day", "sparkles"),
+        ("laborDay", "Labor Day", "hammer"),
+        ("halloween", "Halloween", "moon.stars"),
+        ("thanksgiving", "Thanksgiving", "leaf.fill"),
+        ("hanukkah", "Hanukkah", "flame"),
+        ("christmasEve", "Christmas Eve", "star.fill"),
+        ("christmas", "Christmas", "gift"),
+        ("newYearsEve", "New Year\u{2019}s Eve", "fireworks"),
+    ]
+}
+
 enum HolidaySettings {
     /// Side menu switch: animated art behind holidays' day cells.
     static let enabledKey = "showHolidayArt"
+    /// Holidays whose art is turned off, as their keys joined by commas.
+    static let hiddenKey = "hiddenHolidayArt"
+
+    static func hiddenSet(_ stored: String) -> Set<String> {
+        Set(stored.split(separator: ",").map(String.init))
+    }
+
+    static func stored(_ hidden: Set<String>) -> String {
+        hidden.sorted().joined(separator: ",")
+    }
 }
 
 /// Works out which days are holidays, in the US, from rules rather than a calendar feed,
@@ -27,16 +85,56 @@ enum Holidays {
         return c
     }()
 
-    static func holiday(on date: Date, calendar cal: Calendar) -> Holiday? {
-        let c = cal.dateComponents([.year, .month, .day], from: date)
-        guard let y = c.year, let m = c.month, let d = c.day else { return nil }
+    /// The holidays with art on a day, the one to draw first. Usually none or one.
+    static func holidays(on date: Date, calendar cal: Calendar) -> [Holiday] {
+        guard let day = utcNoon(date, cal) else { return [] }
+        let c = gregorian.dateComponents([.year, .month, .day], from: day)
+        guard let y = c.year, let m = c.month, let d = c.day else { return [] }
+        var found: [Holiday] = []
+        if let night = hanukkahNight(on: day, year: y, calendar: cal) {
+            found.append(.hanukkah(night: night))
+        }
         if byYear[y] == nil { byYear[y] = table(for: y) }
-        return byYear[y]?[m * 100 + d]
+        if let h = byYear[y]?[m * 100 + d] { found.append(h) }
+        return found
+    }
+
+    /// The same calendar day as `date` in `cal`, at noon UTC.
+    private static func utcNoon(_ date: Date, _ cal: Calendar) -> Date? {
+        let c = cal.dateComponents([.year, .month, .day], from: date)
+        return gregorian.date(from: DateComponents(year: c.year, month: c.month, day: c.day, hour: 12))
+    }
+
+    /// The menorah shows on one day of each Hanukkah: today while it's Hanukkah, the
+    /// first day before it starts, and the last day once it's over. Returns that day's
+    /// night (the candles lit that evening), or nil on every other day.
+    private static func hanukkahNight(on day: Date, year y: Int, calendar cal: Calendar) -> Int? {
+        guard let today = utcNoon(Date(), cal) else { return nil }
+        for start in [hanukkahStart(y - 1), hanukkahStart(y)].compactMap({ $0 }) {
+            guard let index = gregorian.dateComponents([.day], from: start, to: day).day,
+                  (0...7).contains(index),
+                  let todayIndex = gregorian.dateComponents([.day], from: start, to: today).day else { continue }
+            let shown = min(7, max(0, todayIndex))
+            return index == shown ? index + 1 : nil
+        }
+        return nil
+    }
+
+    /// Each year's first candle evening, worked out once.
+    private static var hanukkahStarts: [Int: Date] = [:]
+    private static var hanukkahChecked: Set<Int> = []
+
+    private static func hanukkahStart(_ y: Int) -> Date? {
+        if !hanukkahChecked.contains(y) {
+            hanukkahChecked.insert(y)
+            hanukkahStarts[y] = hanukkahFirstEvening(y)
+        }
+        return hanukkahStarts[y]
     }
 
     private static func table(for y: Int) -> [Int: Holiday] {
         var t: [Int: Holiday] = [:]
-        // The first holiday set on a day wins, so Hanukkah goes last.
+        // The first holiday set on a day wins.
         func set(_ md: (month: Int, day: Int)?, _ h: Holiday) {
             guard let md else { return }
             let key = md.month * 100 + md.day
@@ -60,16 +158,6 @@ enum Holidays {
         set((12, 25), .christmas)
         set((12, 31), .newYearsEve)
 
-        // Hanukkah can run past New Year's, so last year's nights may land in this year.
-        for start in [hanukkahFirstEvening(y - 1), hanukkahFirstEvening(y)].compactMap({ $0 }) {
-            for night in 1...8 {
-                guard let day = gregorian.date(byAdding: .day, value: night - 1, to: start) else { continue }
-                let c = gregorian.dateComponents([.year, .month, .day], from: day)
-                if c.year == y, let m = c.month, let d = c.day {
-                    set((m, d), .hanukkah(night: night))
-                }
-            }
-        }
         return t
     }
 

@@ -20,7 +20,7 @@ struct HolidayArt: View {
             Canvas { context, size in
                 // The whole scene is drawn as one layer and faded as one, so overlapping
                 // pieces don't build up into darker spots.
-                context.opacity = dark ? 0.62 : 0.5
+                context.opacity = strength(dark: dark)
                 context.drawLayer { layer in
                     let scene = HolidayScene(ctx: layer, w: Double(size.width), h: Double(size.height), t: t, dark: dark)
                     scene.draw(holiday)
@@ -29,6 +29,16 @@ struct HolidayArt: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// How strongly the scene shows. Christmas lights are meant to shine, and the small
+    /// menorah needs a bit more to read; everything else stays faint.
+    private func strength(dark: Bool) -> Double {
+        switch holiday {
+        case .christmas: return 1
+        case .hanukkah: return dark ? 0.85 : 0.75
+        default: return dark ? 0.62 : 0.5
+        }
     }
 }
 
@@ -522,16 +532,18 @@ private struct HolidayScene {
     /// Hanukkah: a menorah along the bottom with that night's candles lit, right to left,
     /// plus the shamash in the middle. Flames flicker and glow.
     private func menorah(night: Int) {
-        let width = min(w * 0.86, h * 1.3)
+        // Small: about two fifths of the cell's width, at the bottom, centered.
+        let width = min(w * 0.4, h * 0.6, 24)
         let spacing = width / 8
         let cx = w / 2
         let baseY = h - 3
-        let armY = baseY - max(width * 0.42, 8)
+        let armY = baseY - width * 0.42
         let metal = dark ? rgb(0.62, 0.74, 1.0) : rgb(0.22, 0.38, 0.75)
-        let lw = max(0.9, spacing * 0.17)
+        let lw = max(0.6, spacing * 0.2)
         // Stand, foot and arms.
         line(pt(cx, baseY), pt(cx, armY), metal, width: lw)
-        ctx.fill(Path(roundedRect: CGRect(x: cx - width * 0.16, y: baseY - 1, width: width * 0.32, height: 2.2), cornerRadius: 1.1),
+        let footH = max(1.1, spacing * 0.45)
+        ctx.fill(Path(roundedRect: CGRect(x: cx - width * 0.16, y: baseY - footH / 2, width: width * 0.32, height: footH), cornerRadius: footH / 2),
                  with: .color(metal))
         var arms = Path()
         for k in 1...4 {
@@ -553,22 +565,23 @@ private struct HolidayScene {
             let shamash = j == 4
             let cupY = shamash ? armY - spacing * 0.6 : armY
             // Cup.
-            let cupW = spacing * 0.5
-            ctx.fill(Path(roundedRect: CGRect(x: x - cupW / 2, y: cupY - 1.2, width: cupW, height: 1.6), cornerRadius: 0.6),
+            let cupW = spacing * 0.55
+            let cupH = max(0.7, spacing * 0.3)
+            ctx.fill(Path(roundedRect: CGRect(x: x - cupW / 2, y: cupY - cupH * 0.75, width: cupW, height: cupH), cornerRadius: cupH / 2),
                      with: .color(metal))
             if shamash { line(pt(x, armY), pt(x, cupY), metal, width: lw) }
             guard lit.contains(j) else { continue }
-            let candleW = max(1.2, spacing * 0.3)
+            let candleW = max(0.8, spacing * 0.34)
             let candleH = spacing * 1.05
-            let top = cupY - 1.2 - candleH
+            let top = cupY - cupH * 0.75 - candleH
             ctx.fill(Path(CGRect(x: x - candleW / 2, y: top, width: candleW, height: candleH)), with: .color(wax[j % 2]))
             // Flame: a teardrop that stretches and leans with a quick flicker.
             let phase = Double(j) * 1.9
             let flick = 1 + 0.16 * sin(t * 11 + phase) + 0.09 * sin(t * 17.3 + phase * 1.7)
-            let fh = max(3, spacing * 0.95) * flick
-            let fw = max(1.1, spacing * 0.22)
+            let fh = max(1.8, spacing * 0.95) * flick
+            let fw = max(0.6, spacing * 0.24)
             let lean = sin(t * 3.3 + phase) * fw * 0.35
-            let fy = top - 0.4
+            let fy = top - 0.25
             glow(x + lean * 0.5, fy - fh * 0.45, radius: fh * 1.3, flameOuter, alpha: 0.4 * flick)
             ctx.fill(teardrop(x: x, baseY: fy, width: fw, height: fh, lean: lean), with: .color(flameOuter))
             ctx.fill(teardrop(x: x, baseY: fy - fh * 0.08, width: fw * 0.55, height: fh * 0.58, lean: lean * 0.7),
@@ -586,18 +599,8 @@ private struct HolidayScene {
         return p
     }
 
-    /// Soft snowflakes falling (Christmas Eve and Day).
-    private func snowfall(count: Int) {
-        let flake = dark ? rgb(0.92, 0.95, 1.0) : rgb(0.55, 0.68, 0.88)
-        drift(count: count, up: false, period: 9, salt: 101) { x, y, s, sway, life, seed in
-            symbol("snowflake", flake, x: x + sway * 6, y: y, size: 3.5 + 3.5 * s,
-                   angle: t * 20 * (seed % 2 == 0 ? 1 : -1), alpha: fade(life, 0.12) * (0.6 + 0.4 * s))
-        }
-    }
-
-    /// Christmas Eve: snow, and a star twinkling high in the cell.
+    /// Christmas Eve: a star twinkling high in the cell.
     private func christmasEve() {
-        snowfall(count: 7)
         let x = w * 0.78
         let y = max(min(h * 0.3, 34), 12)
         let pulse = 0.75 + 0.25 * sin(t * 2.1)
@@ -612,31 +615,64 @@ private struct HolidayScene {
         }
     }
 
-    /// Christmas: a string of colored lights draped across the cell, twinkling, and snow.
+    /// Christmas: a string of bright colored lights wrapped up the left edge, across the
+    /// top and down the right edge, each bulb twinkling on its own with an occasional sparkle.
     private func christmas() {
-        snowfall(count: 6)
-        let y0 = h * 0.6
-        let sag = min(h * 0.14, 11)
+        let inset = 2.0
+        let left = h - inset
+        let top = w - inset * 2
+        let total = left * 2 + top
+        let spacing = 8.5
+        // A point along the wire by distance from the bottom-left, and which way is in.
+        func along(_ d: Double) -> (x: Double, y: Double, inX: Double, inY: Double) {
+            if d < left { return (inset, h - d, 1, 0) }
+            if d < left + top { return (inset + d - left, inset, 0, 1) }
+            return (w - inset, inset + d - left - top, -1, 0)
+        }
+        // The wire scallops gently inward between bulbs.
         var wire = Path()
-        wire.move(to: pt(-2, y0))
-        wire.addQuadCurve(to: pt(w + 2, y0), control: pt(w / 2, y0 + sag * 2))
-        ctx.stroke(wire, with: .color(dark ? rgb(0.45, 0.6, 0.45) : rgb(0.2, 0.42, 0.25)), lineWidth: 0.7)
-        let bulbs = [red, gold, green, blue, dark ? rgb(1.0, 0.55, 0.8) : rgb(0.88, 0.3, 0.6)]
-        let count = 6
-        for i in 0..<count {
-            let u = (Double(i) + 0.5) / Double(count)
-            let a = (1 - u) * (1 - u), b = 2 * u * (1 - u), d = u * u
-            let x = a * -2 + b * (w / 2) + d * (w + 2)
-            let y = a * y0 + b * (y0 + sag * 2) + d * y0
+        var d = 0.0
+        while d <= total {
+            let p = along(d)
+            let sag = 1.3 * abs(sin(.pi * d / spacing))
+            let q = pt(p.x + p.inX * sag, p.y + p.inY * sag)
+            if d == 0 { wire.move(to: q) } else { wire.addLine(to: q) }
+            d += 1
+        }
+        ctx.stroke(wire, with: .color(dark ? rgb(0.4, 0.58, 0.42) : rgb(0.16, 0.4, 0.22)),
+                   style: StrokeStyle(lineWidth: 0.7, lineJoin: .round))
+
+        let bulbs = [dark ? rgb(1.0, 0.3, 0.3) : rgb(0.95, 0.12, 0.15),
+                     dark ? rgb(1.0, 0.82, 0.3) : rgb(1.0, 0.7, 0.05),
+                     dark ? rgb(0.35, 0.95, 0.45) : rgb(0.1, 0.75, 0.3),
+                     dark ? rgb(0.4, 0.7, 1.0) : rgb(0.15, 0.45, 1.0),
+                     dark ? rgb(1.0, 0.5, 0.85) : rgb(0.95, 0.25, 0.65)]
+        let count = Int(total / spacing)
+        let sparkleStep = floor(t * 2.5)
+        let sparklePhase = t * 2.5 - sparkleStep
+        for i in 1..<max(2, count) {
+            let p = along(Double(i) * spacing)
             let color = bulbs[i % bulbs.count]
-            let twinkle = 0.45 + 0.55 * pow(0.5 + 0.5 * sin(t * (1.6 + 0.7 * rnd(i, 111)) + Double(i) * 2.3), 2)
-            glow(x, y + 3, radius: 6.5, color, alpha: 0.55 * twinkle)
+            // A slow breathe, plus now and then a quick bright sparkle.
+            let breathe = 0.5 + 0.5 * sin(t * (1.3 + 1.1 * rnd(i, 111)) + rnd(i, 112) * 6.3)
+            let sparkle = rnd(i * 7919 + Int(sparkleStep), 113) < 0.07 ? pow(1 - sparklePhase, 2) : 0
+            let bright = min(1, 0.45 + 0.4 * breathe + sparkle)
+            // Bulbs hang inward from the wire.
+            let bx = p.x + p.inX * 3.6
+            let by = p.y + p.inY * 3.6
+            glow(bx, by, radius: 5 + 3.5 * bright, color, alpha: 0.85 * bright)
             var c = ctx
-            c.opacity = 0.55 + 0.45 * twinkle
-            c.translateBy(x: x, y: y)
-            c.rotate(by: .degrees(sin(Double(i) * 2.7) * 18))
-            c.fill(Path(ellipseIn: CGRect(x: -1.6, y: 0.8, width: 3.2, height: 4.6)), with: .color(color))
-            c.fill(Path(CGRect(x: -1.1, y: -0.4, width: 2.2, height: 1.4)), with: .color(silver))
+            c.translateBy(x: p.x, y: p.y)
+            let hang = p.inX > 0 ? -90.0 : (p.inX < 0 ? 90.0 : 0.0)
+            c.rotate(by: .degrees(hang + (rnd(i, 114) - 0.5) * 30))
+            var bulb = c
+            bulb.opacity = 0.7 + 0.3 * bright
+            bulb.fill(Path(ellipseIn: CGRect(x: -1.5, y: 0.9, width: 3.0, height: 4.4)), with: .color(color))
+            c.fill(Path(CGRect(x: -1.0, y: -0.2, width: 2.0, height: 1.3)), with: .color(dark ? rgb(0.35, 0.45, 0.35) : rgb(0.2, 0.32, 0.22)))
+            // A hot white center when it's brightest.
+            var core = c
+            core.opacity = max(0, bright - 0.55) * 2
+            core.fill(Path(ellipseIn: CGRect(x: -0.7, y: 2.0, width: 1.4, height: 1.8)), with: .color(.white))
         }
     }
 }

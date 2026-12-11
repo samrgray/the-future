@@ -122,6 +122,7 @@ struct WeekRow: View {
     @AppStorage(RowMetrics.eventFontKey) private var eventFont = RowMetrics.defaultEventFont
     @AppStorage(RowMetrics.shadeWeekendsKey) private var shadeWeekends = true
     @AppStorage(HolidaySettings.enabledKey) private var showHolidayArt = true
+    @AppStorage(HolidaySettings.hiddenKey) private var hiddenHolidays = ""
     private let cal = Calendar.current
 
     private var fontSize: CGFloat { CGFloat(eventFont) }
@@ -152,8 +153,9 @@ struct WeekRow: View {
 
                 // Holiday art: over the cell's shade and weather, under the dates and events.
                 if showHolidayArt {
+                    let hidden = HolidaySettings.hiddenSet(hiddenHolidays)
                     ForEach(0..<7, id: \.self) { i in
-                        if let holiday = Holidays.holiday(on: day(i), calendar: cal) {
+                        if let holiday = Holidays.holidays(on: day(i), calendar: cal).first(where: { !hidden.contains($0.key) }) {
                             HolidayArt(holiday: holiday)
                                 .frame(width: colWidth, height: height)
                                 .clipped()

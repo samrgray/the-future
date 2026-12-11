@@ -221,7 +221,17 @@ struct SettingsView: View {
                     MenuCardDivider()
                     weatherRow
                     MenuCardDivider()
-                    MenuToggleRow(icon: "sparkles", title: "Holiday art", isOn: $showHolidayArt)
+                    MenuToggleRow(icon: "sparkles", title: "Holiday art", isOn: $showHolidayArt.animation(.snappy))
+                    if showHolidayArt {
+                        MenuCardDivider()
+                        NavigationLink {
+                            HolidayArtPage()
+                        } label: {
+                            MenuRow(icon: "calendar.badge.checkmark", title: "Holidays",
+                                    value: holidayCountText, chevron: true)
+                        }
+                        .buttonStyle(MenuRowStyle())
+                    }
                 }
                 if showWeather { weatherFooter }
 
@@ -369,6 +379,15 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 12)
         .frame(minHeight: MenuRow.height)
+    }
+
+    @AppStorage(HolidaySettings.hiddenKey) private var hiddenHolidays = ""
+
+    /// How many holidays show art, such as "16 of 18".
+    private var holidayCountText: String {
+        let hidden = HolidaySettings.hiddenSet(hiddenHolidays)
+        let shown = Holiday.catalog.filter { !hidden.contains($0.key) }.count
+        return "\(shown) of \(Holiday.catalog.count)"
     }
 
     /// Faint animated weather in the next two weeks' days, from where the phone is.
@@ -761,6 +780,42 @@ struct QuickCalendarsPage: View {
         .buttonStyle(MenuRowStyle())
         .accessibilityLabel(calendar.name)
         .accessibilityValue(picked ? "In quick bar" : "Not in quick bar")
+    }
+}
+
+/// A switch for each holiday's art.
+struct HolidayArtPage: View {
+    @AppStorage(HolidaySettings.hiddenKey) private var hiddenHolidays = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                MenuCard {
+                    ForEach(Array(Holiday.catalog.enumerated()), id: \.element.key) { index, item in
+                        if index > 0 { MenuCardDivider() }
+                        MenuToggleRow(icon: item.icon, title: item.name, isOn: binding(item.key))
+                    }
+                }
+                MenuFooter("Hanukkah\u{2019}s menorah shows on one day: today during Hanukkah, otherwise its first day before it starts and its last day after.")
+            }
+            .padding(.vertical, 12)
+        }
+        .scrollIndicators(.hidden)
+        .background(Color.menuBackground.ignoresSafeArea())
+        .navigationTitle("Holiday art")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+    }
+
+    private func binding(_ key: String) -> Binding<Bool> {
+        Binding(
+            get: { !HolidaySettings.hiddenSet(hiddenHolidays).contains(key) },
+            set: { on in
+                var hidden = HolidaySettings.hiddenSet(hiddenHolidays)
+                if on { hidden.remove(key) } else { hidden.insert(key) }
+                hiddenHolidays = HolidaySettings.stored(hidden)
+            }
+        )
     }
 }
 
