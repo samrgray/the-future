@@ -47,8 +47,7 @@ struct HolidayArt: View {
         // Rendered in 3D and lit by shaders: shown at full strength.
         case .christmas, .hanukkah, .christmasEve, .halloween, .lunarNewYear, .valentines,
              .stPatricks, .mothersDay, .memorialDay, .fathersDay, .independenceDay, .laborDay, .thanksgiving,
-             .newYearsEve, .juneteenth, .presidentsDay: return 1
-        case .mlkDay, .easter: return dark ? 0.7 : 0.62
+             .newYearsEve, .juneteenth, .presidentsDay, .mlkDay, .easter: return 1
         default: return dark ? 0.62 : 0.5
         }
     }
@@ -66,12 +65,12 @@ private struct HolidayScene {
         switch holiday {
         case .newYearsDay: confetti()
         case .newYearsEve: glowFireworks([rgb(1, 0.78, 0.3), rgb(1, 0.95, 0.8), rgb(1, 0.65, 0.2)])
-        case .mlkDay: doves()
+        case .mlkDay: doveFlight()
         case .lunarNewYear: lanterns()
         case .valentines: hearts()
         case .presidentsDay: wavingFlag()
         case .stPatricks: shamrockSprites()
-        case .easter: bunny()
+        case .easter: rabbitSprite()
         case .mothersDay: flowerSprites([("HolidayTulipPink", 0.6, 0.26), ("HolidayTulipYellow", 0.74, 0.31), ("HolidayTulipRed", 0.88, 0.24)], aspect: 0.4)
         case .fathersDay: greetingCard()
         case .memorialDay: flowerSprites([("HolidayPoppy", 0.6, 0.24), ("HolidayPoppy", 0.75, 0.29), ("HolidayPoppy", 0.9, 0.22)], aspect: 0.65)
@@ -854,6 +853,46 @@ private struct HolidayScene {
         let fh = min(h * 0.6, 40)
         let fw = fh * 0.6813
         ctx.draw(image, in: CGRect(x: 4, y: h - fh - 1, width: fw, height: fh))
+    }
+
+    /// MLK Day: a white dove carrying an olive branch (a 3D model, 24 rendered frames of
+    /// wingbeat) rising from the bottom of the cell and flying up and across, one at a time.
+    private func doveFlight() {
+        let period = 9.0
+        let loc = t / period
+        let pass = Int(floor(loc))
+        let q = loc - floor(loc)
+        let dh = min(h * 0.42, 26)
+        let dw = dh * 0.6308
+        let x0 = w * (0.05 + 0.25 * rnd(pass, 71))
+        let x1 = w * (0.6 + 0.35 * rnd(pass, 72))
+        let x = x0 + (x1 - x0) * q
+        let y = h + dh * 0.6 - (h + dh * 1.2) * q
+        let frame = Int((t / 0.55).truncatingRemainder(dividingBy: 1) * 24) % 24
+        let image = ctx.resolve(Image(String(format: "HolidayDove%02d", frame)))
+        var c = ctx
+        c.translateBy(x: x, y: y)
+        c.rotate(by: .radians(0.3))
+        c.draw(image, in: CGRect(x: -dw / 2, y: -dh / 2, width: dw, height: dh))
+    }
+
+    /// Easter: a realistic wild rabbit (a 3D model) sitting at the bottom right, hopping now
+    /// and then.
+    private func rabbitSprite() {
+        let image = ctx.resolve(Image("HolidayRabbit"))
+        let bh = min(h * 0.4, 26)
+        let bw = bh * 1.0429
+        let cycle = 5.0
+        let n = Int(floor(t / cycle))
+        let q = t / cycle - floor(t / cycle)
+        let hop = rnd(n, 81) < 0.6 && q < 0.16 ? sin(q / 0.16 * .pi) : 0
+        let land = q > 0.16 && q < 0.2 ? 0.05 : 0
+        let squash = 1 + 0.06 * hop - land
+        let x = w - bw - 4 - (rnd(n, 82) < 0.5 ? 0 : 3)
+        var c = ctx
+        c.translateBy(x: x + bw / 2, y: h - 1 - hop * 5)
+        c.scaleBy(x: 1 / squash, y: squash)
+        c.draw(image, in: CGRect(x: -bw / 2, y: -bh, width: bw, height: bh))
     }
 
     private func christmas() {

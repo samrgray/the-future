@@ -799,6 +799,7 @@ struct HolidayArtPage: View {
                     }
                 }
                 MenuFooter("Hanukkah\u{2019}s menorah shows on one day: today during Hanukkah, otherwise its first day before it starts and its last day after.")
+                MenuFooter("Easter rabbit: \u{201C}Rabbit\u{201D} by Dakota.Hinkle on Sketchfab, CC BY 4.0.")
             }
             .padding(.vertical, 12)
         }
