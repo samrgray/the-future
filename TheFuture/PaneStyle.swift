@@ -20,6 +20,16 @@ enum PaneMetrics {
 struct PaneDragActions {
     var changed: (CGFloat) -> Void
     var ended: (CGFloat) -> Void
+    /// When the pane last moved under a finger. A tap that lands as a drag ends, such as
+    /// lifting off an event row after swiping the pane down, is ignored.
+    var clock = PaneDragClock()
+
+    var movedRecently: Bool { Date().timeIntervalSince(clock.lastMove) < 0.35 }
+}
+
+/// A plain box, so recording each move doesn't redraw anything.
+final class PaneDragClock {
+    var lastMove = Date.distantPast
 }
 
 private struct PaneDragKey: EnvironmentKey {

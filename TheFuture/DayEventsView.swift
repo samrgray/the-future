@@ -10,6 +10,7 @@ struct DayEventsView: View {
     @EnvironmentObject private var store: EventStore
     @EnvironmentObject private var weather: WeatherStore
     @State private var adding = false
+    @Environment(\.paneDrag) private var paneDrag
 
     var body: some View {
         let events = store.events(on: date)
@@ -76,6 +77,8 @@ struct DayEventsView: View {
     private func row(_ event: CalendarEvent) -> some View {
         let color = store.colors(for: event).background
         return Button {
+            // Lifting off a row after swiping the pane down isn't a tap on the event.
+            if paneDrag?.movedRecently == true { return }
             onOpenEvent(event)
         } label: {
             HStack(alignment: .center, spacing: 10) {

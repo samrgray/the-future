@@ -16,6 +16,7 @@ struct BottomPane<Content: View>: View {
     @ViewBuilder let content: Content
 
     @State private var dragY: CGFloat = 0
+    @State private var dragClock = PaneDragClock()
 
     static func mediumHeight(screen: CGFloat) -> CGFloat { (screen / 2).rounded() }
 
@@ -31,8 +32,15 @@ struct BottomPane<Content: View>: View {
             // The content's header is the handle: swipe it up for the full height, down for
             // half, or further down to close. No strip of its own.
             .environment(\.paneDrag, PaneDragActions(
-                changed: { dragY = $0 },
-                ended: { settle(predictedTranslation: $0) }
+                changed: {
+                    dragY = $0
+                    dragClock.lastMove = Date()
+                },
+                ended: {
+                    dragClock.lastMove = Date()
+                    settle(predictedTranslation: $0)
+                },
+                clock: dragClock
             ))
             // A small grabber drawn over the header's top edge, taking no room.
             .overlay(alignment: .top) {
