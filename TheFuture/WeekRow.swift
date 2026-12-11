@@ -152,17 +152,29 @@ struct WeekRow: View {
                 if let c = firstOfMonthCol {
                     let stepX = (CGFloat(c) * colWidth).rounded()
                     let r: CGFloat = c > 0 ? 5 : 0
+                    // Inset like the event chips (1.5pt at each side), so the fills line up.
+                    let inset: CGFloat = 1.5
+                    // The month view's gray goes behind each block first, so the insets and
+                    // rounded corners don't show the black behind the grid.
                     if c > 0 {
-                        UnevenRoundedRectangle(bottomTrailingRadius: r, topTrailingRadius: r, style: .continuous)
-                            .fill(Color.monthGap)
+                        Color.weekdayBackground
                             .frame(width: stepX, height: gap)
                             .offset(y: height)
                             .allowsHitTesting(false)
+                        UnevenRoundedRectangle(bottomTrailingRadius: r, topTrailingRadius: r, style: .continuous)
+                            .fill(Color.monthGap)
+                            .frame(width: stepX - inset * 2, height: gap)
+                            .offset(x: inset, y: height)
+                            .allowsHitTesting(false)
                     }
-                    UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, style: .continuous)
-                        .fill(Color.monthGap)
+                    Color.weekdayBackground
                         .frame(width: geo.size.width - stepX, height: gap)
                         .offset(x: stepX)
+                        .allowsHitTesting(false)
+                    UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, style: .continuous)
+                        .fill(Color.monthGap)
+                        .frame(width: geo.size.width - stepX - inset * 2, height: gap)
+                        .offset(x: stepX + inset)
                         .allowsHitTesting(false)
                 }
 
