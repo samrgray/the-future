@@ -75,6 +75,43 @@ jobs:
                  grep -E "error:" archive.log | grep -vE "^/.*: error: " | sort -u | head -10 | while IFS= read -r l; do echo "::error::$l"; done
                  exit 1; }
           echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+      - name: Turn on WeatherKit for the app ID
+        # The app reads Apple Weather when it's signed with the WeatherKit entitlement, and
+        # falls back to Open-Meteo otherwise. The entitlement is only added once the app ID
+        # has the capability, so signing never breaks if Apple refuses it.
+        if: steps.ready.outputs.ok
+        continue-on-error: true
+        run: |
+          pip3 install -q --break-system-packages pyjwt cryptography requests 2>/dev/null || pip3 install -q pyjwt cryptography requests
+          python3 - <<'PY'
+          import os, time, jwt, requests
+          now = int(time.time())
+          token = jwt.encode({"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"},
+                             os.environ["ASC_KEY_P8"], algorithm="ES256", headers={"kid": os.environ["ASC_KEY_ID"]})
+          h = {"Authorization": f"Bearer {token}"}
+          base = "https://api.appstoreconnect.apple.com/v1"
+          ids = requests.get(f"{base}/bundleIds", params={"filter[identifier]": "com.samrgray.thefuture"}, headers=h).json().get("data", [])
+          ids = [b for b in ids if b["attributes"].get("identifier") == "com.samrgray.thefuture"]
+          if not ids:
+              print("::warning::WeatherKit: no app ID com.samrgray.thefuture found"); raise SystemExit(0)
+          bid = ids[0]["id"]
+          caps = requests.get(f"{base}/bundleIds/{bid}/bundleIdCapabilities", headers=h).json().get("data", [])
+          types = [c["attributes"].get("capabilityType") for c in caps]
+          print("Capabilities:", types)
+          ok = any(t and "WEATHER" in t for t in types)
+          if not ok:
+              r = requests.post(f"{base}/bundleIdCapabilities", headers=h, json={"data": {
+                  "type": "bundleIdCapabilities", "attributes": {"capabilityType": "WEATHERKIT"},
+                  "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid}}}}})
+              print("Enable WeatherKit:", r.status_code, r.text[:600])
+              ok = r.status_code < 300
+              if not ok:
+                  print("::warning::WeatherKit couldn't be turned on through the API; the app uses Open-Meteo.")
+          if ok:
+              with open(os.environ["GITHUB_ENV"], "a") as f:
+                  f.write(f"ENTITLEMENTS={os.environ['GITHUB_WORKSPACE']}/TheFuture.entitlements\n")
+              print("Signing with the WeatherKit entitlement")
+          PY
       - name: Register the iPhone for ad hoc builds
         id: device
         if: steps.ready.outputs.ok && env.IPHONE_UDID != ''
@@ -108,7 +145,7 @@ jobs:
           KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
           printf '%s' "$ASC_KEY_P8" > "$KEY"
           APP="$RUNNER_TEMP/TheFuture.xcarchive/Products/Applications/TheFuture.app"
-          codesign --force --sign - "$APP"
+          codesign --force --sign - ${ENTITLEMENTS:+--entitlements "$ENTITLEMENTS"} "$APP"
           cat > "$RUNNER_TEMP/adhoc.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -185,7 +222,7 @@ jobs:
           KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
           printf '%s' "$ASC_KEY_P8" > "$KEY"
           APP="$RUNNER_TEMP/TheFuture.xcarchive/Products/Applications/TheFuture.app"
-          codesign --force --sign - "$APP"
+          codesign --force --sign - ${ENTITLEMENTS:+--entitlements "$ENTITLEMENTS"} "$APP"
           cat > "$RUNNER_TEMP/export.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

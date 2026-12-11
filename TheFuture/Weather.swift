@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreLocation
+import WeatherKit
 
 /// How much of each kind of weather a day has during daylight, each 0...1.
 /// A mixed day has several above zero, and the scene draws a little of each.
@@ -33,14 +34,24 @@ enum WeatherSettings {
     static let enabledKey = "showWeather"
 }
 
-/// Daily forecasts for where the phone is, from Open-Meteo (free, no key), turned into
-/// daylight-only weather per day. Refreshed at most hourly while the app is open.
+/// Forecasts for where the phone is, turned into daylight-only weather per day. Apple
+/// Weather (WeatherKit) gives the hourly forecast; if it can't (the build isn't signed for
+/// WeatherKit, or Apple's service fails), Open-Meteo (free, no key) fills in. Refreshed at
+/// most hourly while the app is open.
 @MainActor
 final class WeatherStore: NSObject, ObservableObject {
     /// Keyed by "yyyy-MM-dd" in the forecast location's own days.
     @Published private(set) var days: [String: DayWeather] = [:]
     /// A short note for the settings menu when weather can't be shown.
     @Published private(set) var problem: String?
+    /// Which service the shown forecast came from, for the settings menu.
+    @Published private(set) var source: Source?
+    /// Apple Weather's required attribution: its mark and a link to its data sources.
+    @Published private(set) var attribution: (lightMark: URL, darkMark: URL, legal: URL)?
+
+    enum Source: String, Codable {
+        case apple, openMeteo
+    }
 
     private let manager = CLLocationManager()
     private var lastFetch: Date?
@@ -54,6 +65,7 @@ final class WeatherStore: NSObject, ObservableObject {
         let latitude: Double
         let longitude: Double
         let days: [String: DayWeather]
+        var source: Source?
     }
 
     override init() {
@@ -63,7 +75,9 @@ final class WeatherStore: NSObject, ObservableObject {
         if let data = UserDefaults.standard.data(forKey: Self.cacheKey),
            let cache = try? JSONDecoder().decode(Cache.self, from: data) {
             days = cache.days
-            lastFetch = cache.fetched
+            source = cache.source
+            // A cache from before Apple Weather was added is refetched straight away.
+            lastFetch = cache.source == nil ? nil : cache.fetched
             lastCoordinate = CLLocationCoordinate2D(latitude: cache.latitude, longitude: cache.longitude)
         }
     }
@@ -143,6 +157,82 @@ final class WeatherStore: NSObject, ObservableObject {
         // Two decimals is about a kilometer: plenty for a forecast.
         let lat = (coordinate.latitude * 100).rounded() / 100
         let lon = (coordinate.longitude * 100).rounded() / 100
+
+        var summary: [String: DayWeather] = [:]
+        var from: Source = .apple
+        do {
+            summary = Self.summarize(try await appleHours(lat, lon))
+            await loadAttribution()
+        } catch {
+            appleError = error.localizedDescription
+        }
+        if summary.isEmpty {
+            from = .openMeteo
+            do {
+                summary = Self.summarize(try await openMeteoHours(lat, lon))
+            } catch {
+                problem = "Couldn’t get the weather. It’ll try again later."
+                return
+            }
+        }
+        guard !summary.isEmpty else { return }
+        days = summary
+        source = from
+        problem = nil
+        lastFetch = Date()
+        let cache = Cache(fetched: Date(), latitude: lat, longitude: lon, days: summary, source: from)
+        if let encoded = try? JSONEncoder().encode(cache) {
+            UserDefaults.standard.set(encoded, forKey: Self.cacheKey)
+        }
+    }
+
+    /// Why Apple Weather last failed, if it did. Shown in settings when Open-Meteo is in use.
+    @Published private(set) var appleError: String?
+
+    /// The next ten days, hour by hour, from Apple Weather.
+    private func appleHours(_ lat: Double, _ lon: Double) async throws -> [HourSample] {
+        let location = CLLocation(latitude: lat, longitude: lon)
+        let start = Calendar.current.startOfDay(for: Date())
+        let end = Calendar.current.date(byAdding: .day, value: 10, to: start) ?? start
+        let forecast = try await WeatherService.shared.weather(for: location, including: .hourly(startDate: start, endDate: end))
+        appleError = nil
+        let cal = Calendar.current
+        return forecast.forecast.map { hour in
+            let c = hour.condition
+            let snowy: Bool
+            switch hour.precipitation {
+            case .snow, .sleet, .mixed: snowy = true
+            case .rain, .hail: snowy = false
+            default:
+                snowy = [.snow, .heavySnow, .flurries, .sunFlurries, .blizzard, .blowingSnow, .sleet, .wintryMix, .frigid].contains(c)
+                    || hour.temperature.converted(to: .celsius).value <= 0.5
+            }
+            let rainyCode: [WeatherCondition] = [
+                .drizzle, .rain, .heavyRain, .sunShowers, .freezingDrizzle, .freezingRain, .hail,
+                .snow, .heavySnow, .flurries, .sunFlurries, .blizzard, .blowingSnow, .sleet, .wintryMix,
+                .isolatedThunderstorms, .scatteredThunderstorms, .thunderstorms, .strongStorms,
+                .tropicalStorm, .hurricane,
+            ]
+            return HourSample(
+                day: Self.key(hour.date, cal),
+                isDaylight: hour.isDaylight,
+                chance: hour.precipitationChance,
+                codeSaysWet: rainyCode.contains(c),
+                cloudCover: hour.cloudCover,
+                snowy: snowy,
+                stormy: [.isolatedThunderstorms, .scatteredThunderstorms, .thunderstorms, .strongStorms, .tropicalStorm, .hurricane].contains(c),
+                foggy: [.foggy, .haze, .smoky].contains(c)
+            )
+        }
+    }
+
+    private func loadAttribution() async {
+        guard attribution == nil, let a = try? await WeatherService.shared.attribution else { return }
+        attribution = (a.combinedMarkLightURL, a.combinedMarkDarkURL, a.legalPageURL)
+    }
+
+    /// Sixteen days, hour by hour, from Open-Meteo.
+    private func openMeteoHours(_ lat: Double, _ lon: Double) async throws -> [HourSample] {
         var url = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         url.queryItems = [
             .init(name: "latitude", value: String(lat)),
@@ -151,30 +241,34 @@ final class WeatherStore: NSObject, ObservableObject {
             .init(name: "forecast_days", value: "16"),
             .init(name: "timezone", value: "auto"),
         ]
-        do {
-            let (data, response) = try await URLSession.shared.data(from: url.url!)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                problem = "The weather service didn’t answer. It’ll try again later."
-                return
-            }
-            let forecast = try JSONDecoder().decode(Forecast.self, from: data)
-            let summary = Self.summarize(forecast.hourly)
-            guard !summary.isEmpty else { return }
-            days = summary
-            problem = nil
-            lastFetch = Date()
-            let cache = Cache(fetched: Date(), latitude: lat, longitude: lon, days: summary)
-            if let encoded = try? JSONEncoder().encode(cache) {
-                UserDefaults.standard.set(encoded, forKey: Self.cacheKey)
-            }
-        } catch {
-            problem = "Couldn’t get the weather. It’ll try again later."
+        let (data, response) = try await URLSession.shared.data(from: url.url!)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let h = try JSONDecoder().decode(OpenMeteoResponse.self, from: data).hourly
+        return h.time.indices.compactMap { i -> HourSample? in
+            let time = h.time[i]
+            guard time.count >= 13 else { return nil }
+            let hour = Int(time.dropFirst(11).prefix(2)) ?? 12
+            let code = Self.value(h.weather_code, i) ?? 0
+            let temp = Self.value(h.temperature_2m, i) ?? 10
+            let snowfall = Self.value(h.snowfall, i) ?? 0
+            let chance = Self.value(h.precipitation_probability, i).map { $0 / 100 }
+            return HourSample(
+                day: String(time.prefix(10)),
+                // Daylight per the forecast; if missing, 8am to 6pm.
+                isDaylight: Self.value(h.is_day, i).map { $0 == 1 } ?? (8...18).contains(hour),
+                chance: chance ?? -1,
+                codeSaysWet: (51...99).contains(code),
+                cloudCover: (Self.value(h.cloud_cover, i) ?? 0) / 100,
+                snowy: (71...77).contains(code) || code == 85 || code == 86 || snowfall > 0 || temp <= 0.5,
+                stormy: (95...99).contains(code),
+                foggy: code == 45 || code == 48
+            )
         }
     }
 
     // MARK: Turning hours into a day
 
-    private struct Forecast: Decodable {
+    private struct OpenMeteoResponse: Decodable {
         let hourly: Hourly
     }
 
@@ -188,42 +282,39 @@ final class WeatherStore: NSObject, ObservableObject {
         let is_day: [Int?]
     }
 
+    /// One forecast hour, from either service.
+    struct HourSample {
+        let day: String
+        let isDaylight: Bool
+        /// 0...1, or negative when the service gave none.
+        let chance: Double
+        let codeSaysWet: Bool
+        let cloudCover: Double
+        let snowy: Bool
+        let stormy: Bool
+        let foggy: Bool
+    }
+
     /// Averages each day's daylight hours (overnight is ignored) into amounts of each kind.
     /// Rain or snow counts once it's likely: a 30% chance adds nothing and 70% or more counts fully.
-    static func summarize(_ h: Hourly) -> [String: DayWeather] {
+    static func summarize(_ hours: [HourSample]) -> [String: DayWeather] {
         struct Sum { var hours = 0.0, sun = 0.0, cloud = 0.0, rain = 0.0, snow = 0.0, storm = 0.0, fog = 0.0 }
         var sums: [String: Sum] = [:]
 
-        for i in h.time.indices {
-            let time = h.time[i]
-            guard time.count >= 13 else { continue }
-            let dayKey = String(time.prefix(10))
-            let hour = Int(time.dropFirst(11).prefix(2)) ?? 12
-            // Daylight per the forecast; if missing, 8am to 6pm.
-            let isDay = value(h.is_day, i).map { $0 == 1 } ?? (8...18).contains(hour)
-            guard isDay else { continue }
-
-            let code = value(h.weather_code, i) ?? 0
-            let cover = (value(h.cloud_cover, i) ?? 0) / 100
-            let temp = value(h.temperature_2m, i) ?? 10
-            let snowfall = value(h.snowfall, i) ?? 0
-            var chance = (value(h.precipitation_probability, i) ?? -1) / 100
-            if chance < 0 {
-                // No probability given: go by the weather code alone.
-                chance = (51...99).contains(code) && code != 45 && code != 48 ? 0.8 : 0
-            }
+        for h in hours where h.isDaylight {
+            // No probability given: go by the conditions alone.
+            let chance = h.chance >= 0 ? h.chance : (h.codeSaysWet ? 0.8 : 0)
             let likely = smooth((chance - 0.3) / 0.4)
-            let snowy = (71...77).contains(code) || code == 85 || code == 86 || snowfall > 0 || temp <= 0.5
-            let stormy = (95...99).contains(code)
+            let cover = h.cloudCover
 
-            var s = sums[dayKey] ?? Sum()
+            var s = sums[h.day] ?? Sum()
             s.hours += 1
             s.cloud += clamp((cover - 0.2) / 0.7)
             s.sun += clamp((0.85 - cover) / 0.6) * (1 - likely * 0.8)
-            if snowy { s.snow += likely } else { s.rain += likely }
-            if stormy { s.storm += max(likely, 0.5) }
-            if code == 45 || code == 48 { s.fog += 1 }
-            sums[dayKey] = s
+            if h.snowy { s.snow += likely } else { s.rain += likely }
+            if h.stormy { s.storm += max(likely, 0.5) }
+            if h.foggy { s.fog += 1 }
+            sums[h.day] = s
         }
 
         return sums.compactMapValues { s in

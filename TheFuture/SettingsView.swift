@@ -5,6 +5,7 @@ struct SettingsView: View {
     @EnvironmentObject private var store: EventStore
     @EnvironmentObject private var auth: GoogleAuth
     @EnvironmentObject private var weather: WeatherStore
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(WeatherSettings.enabledKey) private var showWeather = true
     var onClose: () -> Void = {}
     /// True while a calendar is being dragged, so the menu's own swipe stays out of it.
@@ -427,9 +428,36 @@ struct SettingsView: View {
                     .padding(.trailing, 16)
                     .padding(.bottom, 4)
             }
+            if showWeather {
+                weatherSource
+                    .padding(.leading, 50)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 6)
+            }
         }
         .onChange(of: showWeather) { _, on in
             if on { weather.refreshIfStale(force: true) }
+        }
+    }
+
+    /// Where the forecast comes from. Apple Weather requires its mark and a link to its sources.
+    @ViewBuilder
+    private var weatherSource: some View {
+        if weather.source == .apple, let a = weather.attribution {
+            HStack(spacing: 8) {
+                AsyncImage(url: colorScheme == .dark ? a.darkMark : a.lightMark) { image in
+                    image.resizable().scaledToFit()
+                } placeholder: {
+                    Text("\u{F8FF} Weather").font(.caption)
+                }
+                .frame(height: 12)
+                Link("Data sources", destination: a.legal)
+                    .font(.caption)
+            }
+        } else if weather.source == .openMeteo {
+            Text("Forecast from Open-Meteo.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
