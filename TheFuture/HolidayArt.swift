@@ -732,13 +732,10 @@ private struct HolidayScene {
     /// Blender render), sitting at the
     /// bottom right and settling a little, as if just set down.
     private func christmasEve() {
-        let sw = min(w * 0.5, 28)
-        let sh = sw / 0.9464
-        let settle = 1 + 0.012 * sin(t * 1.3)
-        var c = ctx
-        c.translateBy(x: w - sw / 2 - 3, y: h - 2)
-        c.scaleBy(x: 1 / settle, y: settle)
-        c.draw(c.resolve(Image("HolidaySack")), in: CGRect(x: -sw / 2, y: -sh, width: sw, height: sh))
+        // A wrapped present (Blender render) at the bottom right.
+        let sw = min(w * 0.42, 24)
+        let sh = sw / 1.0714
+        ctx.draw(ctx.resolve(Image("HolidayPresent")), in: CGRect(x: w - sw - 3, y: h - sh - 2, width: sw, height: sh))
     }
 
     /// Christmas: glass bulbs rendered in Blender (HolidayBulb*), on a wire wrapped up the left
