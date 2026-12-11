@@ -185,11 +185,11 @@ float silField(thread const Ctx &C, float2 uv, float seed){
 }
 // How far down clouds reach varies along the row, so undersides aren't one straight line.
 float vbias(thread const Ctx &C, float y, float2 uv, float seed){
-  float b0=LOW*0.75+4.0*gn(float2(uv.x*0.6+seed*3.0,7.0));
+  float b0=LOW*0.75+4.0*gn(float2(uv.x*0.6+seed*3.0,7.0))+2.5*gn(float2(uv.x*1.9+seed*4.0+17.0,9.0));
   float k=mix(8.0,3.0,C.FLAT);   // flat bases end more abruptly
   // Tops: low and rounded, poking a few points above the cell into the day above, at
   // heights that vary along the row.
-  float t0=-11.0+8.0*gn(float2(uv.x*0.8+seed*5.0+11.0,3.0))+4.0*gn(float2(uv.x*2.3+seed*7.0+29.0,5.0));
+  float t0=-11.0+8.0*gn(float2(uv.x*0.8+seed*5.0+11.0,3.0))+4.0*gn(float2(uv.x*2.3+seed*7.0+29.0,5.0))+2.5*gn(float2(uv.x*5.0+seed*2.0+43.0,1.0));
   return ss(b0-k*0.3, b0+k, y)*0.6 + ss(t0+7.0, t0-4.0, y)*0.8;
 }
 // Inverse of the normal curve, close enough: the z-score below which a fraction p falls.
@@ -217,7 +217,6 @@ float3 cloudLayer(thread const Ctx &C, float2 p, float cover, float seed, float 
   float drift=driftUV(C)*dmul;
   float2 uv=float2(p.x*0.022+drift, (p.y+LOW)*0.06);
   float th=thFor(C, p.x,target,drift,seed); thOut=th;
-  float m=silField(C, uv,seed)-vbias(C, p.y,uv,seed);
   // How much interior detail, and at what size, drifts slowly from place to place, and there's
   // less of it under heavy cover, so a sky full of cloud isn't one repeated texture.
   // Gentle ranges: always some texture, never a smooth blur, never extra lumpy.
@@ -228,6 +227,9 @@ float3 cloudLayer(thread const Ctx &C, float2 p, float cover, float seed, float 
   float2 o=float2(0.0,-0.12);
   float d=mix(billowD(uv*1.9+seed*9.0), billowD(uv*2.6+seed*9.0+13.0), wv);
   float dUp=mix(billowD((uv+o)*1.9+seed*9.0), billowD((uv+o)*2.6+seed*9.0+13.0), wv);
+  // The billows also push the top and bottom edges up and down a few points, so big solid
+  // clouds have lumpy tops and undersides instead of smooth bands.
+  float m=silField(C, uv,seed)-vbias(C, p.y+(d-0.16)*14.0*edgeD*4.0,uv,seed);
   float tops=C.FLAT>0.5 ? ss(LOW*0.9,LOW*0.2,p.y) : 1.0;   // with flat bases, the lumps are on top
   float e=m+edgeD*tops*(d-0.16)*mix(0.6,1.0,amp);
   float w=0.009;   // about one pixel of the field at phone scale
@@ -307,24 +309,24 @@ float3 scene(thread const Ctx &C, float2 p, float3 col, bool dark, float2 fragPx
   float shafts=(1.0-occ)*exp(-yy/45.0)*0.24*partly*up;
   float shimmer=pow(0.5+0.5*sin(x*0.11+y*0.045+C.T*0.12),6.0)*exp(-yy/40.0)*0.07*up;
   float light=(glow+shafts+shimmer)*sun;
-  if(dark) col+=float3(1.0,0.70,0.32)*light;
+  if(dark) col+=float3(1.0,0.70,0.32)*light*0.75;   // a little softer in dark mode
   else col*=1.0-float3(0.0,0.2,0.5)*((exp(-yy/18.0)*0.38+exp(-yy/50.0)*0.06)*(1.0-occ*0.85)*up+shafts*2.2+shimmer*4.0)*sun;   // rays stronger against a lighter glow
 
   // a faint even ceiling on overcast days, behind the separate clouds
   float sheet=0.35*ss(0.45,1.0,cover)*ss(LOW*1.2+6.0,0.0,y)*ss(-6.0,0.0,y);
-  col=mix(col, dark ? float3(0.15,0.155,0.175)+wet*0.03 : float3(0.86,0.87,0.90)-wet*0.05, sheet);
+  col=mix(col, dark ? float3(0.12,0.125,0.14)+wet*0.03 : float3(0.86,0.87,0.90)-wet*0.05, sheet);
 
   // thin parts of a cloud glow when the sun is behind it (silver lining)
   float rim=(1.0-ct)*sun;
   if(dark){
     // dimmer than before so clouds sit back in dark mode; rain and storm clouds stay a touch lighter and bluer
-    float3 cc=mix(float3(0.15,0.155,0.175), float3(0.36,0.37,0.41), ct)+cl_l*0.17+wet*float3(0.05,0.06,0.08);
+    float3 cc=mix(float3(0.12,0.125,0.14), float3(0.29,0.30,0.33), ct)+cl_l*0.13+wet*float3(0.05,0.06,0.08);
     cc*=1.0-sun*0.3*ct;
-    cc+=float3(1.0,0.88,0.68)*rim*0.75;
+    cc+=float3(1.0,0.88,0.68)*rim*0.6;
     col=mix(col, cc, ca);
     col+=float3(0.8,0.85,1.0)*flash(C)*st*0.35*ca;
   } else {
-    float under=ct*(1.0-cl_l);
+    float under=ct*(1.0-cl_l)*0.75;   // build 230's steadier texture deepened this; keep light mode as it was
     float3 base=mix(float3(0.70,0.73,0.78), float3(0.52,0.55,0.61), wet);
     float3 cc=mix(float3(0.93,0.94,0.96), base, 0.25+0.75*under);
     cc=mix(cc, float3(1.0,0.95,0.82), clamp(rim*1.2,0.0,1.0));
@@ -390,7 +392,7 @@ float3 scene(thread const Ctx &C, float2 p, float3 col, bool dark, float2 fragPx
   }
 
   float3 rainC = dark ? float3(0.72,0.82,1.0) : float3(0.38,0.48,0.64);
-  if (rn > 0.01) col=mix(col, rainC, clamp((rainStreaks(C, p)*1.3+spl.x)*rn,0.0,1.0));
+  if (rn > 0.01) col=mix(col, rainC, clamp((rainStreaks(C, p)*1.3+spl.x)*rn,0.0,1.0)*0.75);
   float2 sa=sn>0.01 ? snowA(C, p)*sn : float2(0.0);
   if(dark) col=mix(col, float3(1.0), clamp(sa.x,0.0,1.0)*0.9);
   else col=mix(col, float3(0.70,0.75,0.85), clamp(sa.x,0.0,1.0)*0.85);   // pale slate flakes on white
