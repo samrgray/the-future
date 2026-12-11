@@ -26,49 +26,45 @@ struct BottomPane<Content: View>: View {
     private var shownHeight: CGFloat { min(max(restingHeight - dragY, 0), large) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            grabber
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: shownHeight, alignment: .top)
-        .background(Color.paneBackground)
-        .clipShape(shape)
-        // The shadow sits outside the clip, so the pane's edge reads against a white month.
-        .background(shape.fill(Color.paneBackground).shadow(color: .black.opacity(0.18), radius: 8, y: -1))
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // The content's header is the handle: swipe it up for the full height, down for
+            // half, or further down to close. No strip of its own.
+            .environment(\.paneDrag, PaneDragActions(
+                changed: { dragY = $0 },
+                ended: { settle(predictedTranslation: $0) }
+            ))
+            // A small grabber drawn over the header's top edge, taking no room.
+            .overlay(alignment: .top) {
+                Capsule()
+                    .fill(Color.faded(.label, by: 0.78))
+                    .frame(width: 32, height: 4)
+                    .padding(.top, 5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: shownHeight, alignment: .top)
+            .background(Color.paneBackground)
+            .clipShape(shape)
+            // The shadow sits outside the clip, so the pane's edge reads against a white month.
+            .background(shape.fill(Color.paneBackground).shadow(color: .black.opacity(0.18), radius: 8, y: -1))
     }
 
     private var shape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14, style: .continuous)
     }
 
-    /// Drag the grabber strip up for the full height, down for half, or further down to close.
-    private var grabber: some View {
-        Capsule()
-            .fill(Color.faded(.label, by: 0.7))
-            .frame(width: 36, height: 5)
-            .padding(.top, 8)
-            .frame(maxWidth: .infinity)
-            // A tall strip, so it's easy to catch with a thumb and swipe down.
-            .frame(height: 36, alignment: .top)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                    .onChanged { dragY = $0.translation.height }
-                    .onEnded { value in
-                        let projected = restingHeight - value.predictedEndTranslation.height
-                        withAnimation(.snappy) {
-                            dragY = 0
-                            if projected < medium * 0.55 {
-                                onClose()
-                            } else {
-                                height = projected > (medium + large) / 2 ? .large : .medium
-                            }
-                        }
-                    }
-            )
-            .accessibilityLabel("Pane size")
-            .accessibilityHint("Drag up to expand, down to close")
+    /// Where a header drag lands: full height, half, or closed.
+    private func settle(predictedTranslation: CGFloat) {
+        let projected = restingHeight - predictedTranslation
+        withAnimation(.snappy) {
+            dragY = 0
+            if projected < medium * 0.55 {
+                onClose()
+            } else {
+                height = projected > (medium + large) / 2 ? .large : .medium
+            }
+        }
     }
 }

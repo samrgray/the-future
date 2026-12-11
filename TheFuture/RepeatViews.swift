@@ -481,25 +481,50 @@ struct EndRepeatRows: View {
         )
     }
 
-    var body: some View {
-        Picker("End Repeat", selection: kind) {
-            Text("Never").tag(Kind.never)
-            Text("On Date").tag(Kind.onDate)
-            Text("After").tag(Kind.afterCount)
-        }
+    private var kindName: String {
         switch recurrence.end {
-        case .never:
-            EmptyView()
-        case .onDate(let day):
-            DatePicker(
-                "End Date",
-                selection: Binding(get: { day }, set: { recurrence.end = .onDate($0) }),
-                in: Calendar.current.startOfDay(for: earliest ?? start)...,
-                displayedComponents: [.date]
-            )
-        case .afterCount(let count):
-            Stepper(value: Binding(get: { count }, set: { recurrence.end = .afterCount($0) }), in: 1...999) {
-                Text(count == 1 ? "1 time" : "\(count) times")
+        case .never: "Never"
+        case .onDate: "On Date"
+        case .afterCount: "After"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("End repeat")
+                Spacer(minLength: 12)
+                Menu {
+                    Picker("End Repeat", selection: kind) {
+                        Text("Never").tag(Kind.never)
+                        Text("On Date").tag(Kind.onDate)
+                        Text("After").tag(Kind.afterCount)
+                    }
+                } label: {
+                    PaneValue(text: kindName, chevron: "chevron.up.chevron.down")
+                        .contentShape(Rectangle())
+                }
+            }
+            switch recurrence.end {
+            case .never:
+                EmptyView()
+            case .onDate(let day):
+                HStack {
+                    Text("End date")
+                    Spacer(minLength: 12)
+                    DatePicker(
+                        "End Date",
+                        selection: Binding(get: { day }, set: { recurrence.end = .onDate($0) }),
+                        in: Calendar.current.startOfDay(for: earliest ?? start)...,
+                        displayedComponents: [.date]
+                    )
+                    .labelsHidden()
+                }
+            case .afterCount(let count):
+                Stepper(value: Binding(get: { count }, set: { recurrence.end = .afterCount($0) }), in: 1...999) {
+                    Text(count == 1 ? "1 time" : "\(count) times")
+                        .monospacedDigit()
+                }
             }
         }
     }

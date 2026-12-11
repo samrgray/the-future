@@ -80,198 +80,56 @@ struct EventEditorView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("Title", text: $draft.title)
-                        .focused($titleFocused)
-                        .submitLabel(.done)
-                    TextField("Location", text: $draft.location)
-                        .focused($locationFocused)
-                        .submitLabel(.done)
-                        .onChange(of: draft.location) { _, text in
-                            if text == pickedLocation { return }
-                            pickedLocation = nil
-                            if locationFocused { places.search(text) }
-                        }
-                        .onChange(of: locationFocused) { _, focused in
-                            if focused {
-                                places.startNearby()
-                                if pickedLocation == nil { places.search(draft.location) }
-                            } else {
-                                places.clear()
-                            }
-                        }
-                    if locationFocused {
-                        PlaceSuggestionRows(suggestions: places.suggestions) { place in
-                            pickedLocation = place.locationText
-                            draft.location = place.locationText
-                            places.clear()
-                            locationFocused = false
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Group {
+                        titleRow
+                        PaneHairline()
+                        locationRow
+                        PaneHairline()
+                        timeRows
+                        PaneHairline()
+                        repeatRows
+                        PaneHairline()
+                        calendarRows
                     }
-                }
-
-                Section {
-                    Toggle("All day", isOn: Binding(
-                        get: { draft.isAllDay },
-                        set: { draft.setAllDay($0) }
-                    ))
-                    // The label on top, then the date and time from the left, so the
-                    // time field sits near the middle of the screen with room to drag
-                    // either way.
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Starts")
-                        HStack(spacing: 6) {
-                            DatePicker("Starts", selection: Binding(
-                                get: { draft.start },
-                                set: { draft.moveStart(to: Self.date($0, keepingTimeOf: draft.start, in: draft.startZone), keepingDuration: durationLinked) }
-                            ), displayedComponents: [.date])
-                            .labelsHidden()
-                            if !draft.isAllDay {
-                                DragTimeField(label: "Starts", time: draft.start, onChange: { draft.moveStart(to: $0, keepingDuration: durationLinked) }, scrub: timeScrub)
-                            }
-                        }
+                    if draft.recurrence?.isAppGenerated != true {
+                        PaneHairline()
+                        GuestsSection(draft: $draft, notifyGuests: $notifyGuests, hadGuests: !(originalDraft?.guests.isEmpty ?? true))
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .environment(\.timeZone, draft.isAllDay ? .current : draft.startZone)
-                    // Starts and Ends read as one block: no divider between them.
-                    .listRowSeparator(.hidden, edges: .bottom)
-                    // The label on top, then the date and time from the left, so the
-                    // time field sits near the middle of the screen with room to drag
-                    // either way.
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Ends")
-                        HStack(spacing: 6) {
-                            DatePicker("Ends", selection: Binding(
-                                get: { draft.end },
-                                set: { draft.end = Self.date($0, keepingTimeOf: draft.end, in: draft.endZone) }
-                            ), in: Self.startOfDay(draft.start, in: draft.endZone)..., displayedComponents: [.date])
-                            .labelsHidden()
-                            if !draft.isAllDay {
-                                DragTimeField(label: "Ends", time: draft.end, isInvalid: endsBeforeStart, onChange: { draft.end = $0 }, scrub: timeScrub)
-                                    // The duration and its link sit on the "Ends" line,
-                                    // centered over the time fields, without taking any
-                                    // room of their own.
-                                    .overlay(alignment: .top) {
-                                        durationRow
-                                            .fixedSize()
-                                            .frame(height: Self.durationHeight)
-                                            .offset(y: -(Self.durationHeight + 8))
-                                    }
-                            }
-                        }
+                    PaneHairline()
+                    PaneRow(icon: "text.alignleft") {
+                        TextField("Notes", text: $draft.notes, axis: .vertical)
+                            .lineLimit(1...12)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .environment(\.timeZone, draft.isAllDay ? .current : draft.endZone)
-                    .listRowSeparator(.hidden, edges: .top)
-                    if !draft.isAllDay {
-                        NavigationLink {
-                            TimeZoneOptionsView(draft: $draft)
-                        } label: {
-                            LabeledContent("Time zone", value: draft.isFloating ? "Floating" : TimeZoneNames.summary(start: draft.startZone, end: draft.endZone, at: draft.start))
-                        }
-                    }
-                }
-
-                Section {
-                    if isSeries && !seriesLoaded {
-                        LabeledContent("Repeat") { ProgressView() }
-                    } else if draft.recurrenceUnreadable || seriesLoadFailed {
-                        LabeledContent("Repeat", value: seriesLoadFailed ? "Couldn’t load" : "Custom")
-                    } else {
-                        NavigationLink {
-                            RepeatOptionsView(recurrence: $draft.recurrence, start: draft.start, allowsNever: !isSeries)
-                        } label: {
-                            LabeledContent("Repeat", value: draft.recurrence?.summary(start: draft.start) ?? "Never")
-                        }
-                        if let recurrence = Binding($draft.recurrence) {
-                            EndRepeatRows(recurrence: recurrence, start: draft.start, earliest: seriesStart)
-                        }
-                    }
-                } footer: {
-                    if seriesLoadFailed {
-                        Text("Couldn’t load how this series repeats. Other changes still save.")
-                    } else if draft.recurrenceUnreadable {
-                        Text("This series repeats in a way the app can’t edit yet. Change it in Google Calendar.")
-                    } else if isSeries && seriesLoaded {
-                        Text(isGenerated
-                             ? "The app makes these dates as single events in Google. A new repeat applies from this event on."
-                             : "A new repeat applies from this event on, or to the whole series.")
-                    } else if draft.recurrence?.isAppGenerated == true {
-                        Text("The app will make these dates as single events in Google and keep them up to date.")
-                    } else if !isSeries, let first = draft.firstOccurrenceIfMoved {
-                        Text("Starts \(first.formatted(.dateTime.weekday(.wide).month(.wide).day())), the first day that fits.")
-                    }
-                }
-
-                Section {
-                    Picker("Calendar", selection: $draft.calendarID) {
-                        ForEach(store.writableCalendars) { calendar in
-                            Label {
-                                Text(calendar.name)
-                            } icon: {
-                                Image(systemName: "circle.fill")
-                                    .foregroundStyle(Color(hex: calendar.backgroundHex))
-                            }
-                            .tag(calendar.id)
-                        }
-                    }
-                    EventColorPicker(
-                        colorID: $draft.colorID,
-                        calendarHex: store.writableCalendars.first { $0.id == draft.calendarID }?.backgroundHex ?? "#4285f4"
-                    )
-                } footer: {
-                    if isRecurring {
-                        Text(calendarChanged
-                             ? "This is a repeating event. Moving it to another calendar moves the whole series."
-                             : "This is a repeating event. When you save, you’ll choose whether changes apply to this event only or to all events in the series.")
-                    }
-                }
-
-                if draft.recurrence?.isAppGenerated != true {
-                    GuestsSection(draft: $draft, notifyGuests: $notifyGuests, hadGuests: !(originalDraft?.guests.isEmpty ?? true))
-                }
-
-                Section {
-                    TextField("Notes", text: $draft.notes, axis: .vertical)
-                        .lineLimit(3...12)
-                }
-
-                if isEditing {
-                    Section {
-                        Button("Delete Event", role: .destructive) {
+                    .padding(.vertical, Self.rowPadding)
+                    if isEditing {
+                        PaneHairline()
+                        Button(role: .destructive) {
                             confirmingDelete = true
+                        } label: {
+                            PaneRow(icon: "trash", iconColor: .red) {
+                                Text("Delete Event")
+                                    .foregroundStyle(Color.red)
+                            }
+                            .padding(.vertical, Self.rowPadding)
                         }
+                        .buttonStyle(PanePlainButtonStyle())
                         .disabled(saving)
                     }
                 }
+                .font(.system(size: 15))
+                .padding(.bottom, 32)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.paneBackground)
+            .safeAreaInset(edge: .top, spacing: 0) { editorHeader }
+            .toolbar(.hidden, for: .navigationBar)
             .scrollDisabled(timeScrub.isDragging || durationDrag != nil)
             .overlay(alignment: .top) {
                 ZonedTimeScrubOverlay(state: timeScrub, startZone: draft.startZone, endZone: draft.endZone)
             }
             .animation(.easeOut(duration: 0.15), value: timeScrub.isShown)
-            .navigationTitle(isEditing ? "Edit Event" : "New Event")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if saving {
-                        ProgressView()
-                    } else {
-                        Button(isEditing ? "Save" : "Add") {
-                            if isSeries {
-                                choosingSaveScope = true
-                            } else {
-                                Task { await save(.thisEvent) }
-                            }
-                        }
-                        .disabled(!hasChanges || endsBeforeStart)
-                    }
-                }
-            }
             .confirmationDialog(
                 isSeries ? "This is a repeating event." : "Delete this event?",
                 isPresented: $confirmingDelete,
@@ -335,6 +193,307 @@ struct EventEditorView: View {
                 if !isEditing { titleFocused = true }
             }
             .task { await loadSeries() }
+        }
+        // A solid sheet the same color as the pane, not the system's glass.
+        .presentationBackground(Color.paneBackground)
+    }
+
+    private static let rowPadding: CGFloat = 10
+
+    /// Cancel, the title, and Save, as plain text on the sheet's own background.
+    private var editorHeader: some View {
+        ZStack {
+            Text(isEditing ? "Edit Event" : "New Event")
+                .font(.system(size: 16, weight: .semibold))
+            HStack {
+                Button {
+                    dismiss()
+                } label: {
+                    Text("Cancel")
+                        .foregroundStyle(Color.dimmedText)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(PanePlainButtonStyle())
+                Spacer()
+                if saving {
+                    ProgressView()
+                } else {
+                    Button {
+                        if isSeries {
+                            choosingSaveScope = true
+                        } else {
+                            Task { await save(.thisEvent) }
+                        }
+                    } label: {
+                        Text(isEditing ? "Save" : "Add")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(canSave ? Color.primary : Color.faded(.label, by: 0.7))
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(PanePlainButtonStyle())
+                    .disabled(!canSave)
+                }
+            }
+        }
+        .font(.system(size: 16))
+        .padding(.horizontal, PaneMetrics.margin)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+        .background(Color.paneBackground)
+    }
+
+    private var canSave: Bool { hasChanges && !endsBeforeStart }
+
+    /// The title, with the event's color in the icon column.
+    private var titleRow: some View {
+        HStack(alignment: .center, spacing: PaneMetrics.iconGap) {
+            Circle()
+                .fill(Color(hex: draftColorHex))
+                .frame(width: 11, height: 11)
+                .frame(width: PaneMetrics.iconWidth)
+            TextField("Title", text: $draft.title, axis: .vertical)
+                .font(.system(size: 20, weight: .semibold))
+                .lineLimit(1...3)
+                .focused($titleFocused)
+                .submitLabel(.done)
+                .onChange(of: draft.title) { _, text in
+                    // A vertical field takes Return as a new line; treat it as Done.
+                    if text.contains("\n") {
+                        draft.title = text.replacingOccurrences(of: "\n", with: "")
+                        titleFocused = false
+                    }
+                }
+        }
+        .padding(.horizontal, PaneMetrics.margin)
+        .padding(.vertical, 12)
+    }
+
+    private var calendarHex: String {
+        store.writableCalendars.first { $0.id == draft.calendarID }?.backgroundHex ?? "#4285f4"
+    }
+
+    private var draftColorHex: String {
+        GoogleEventColor.with(id: draft.colorID)?.hex ?? calendarHex
+    }
+
+    private var locationRow: some View {
+        PaneRow(icon: "mappin.and.ellipse") {
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("Location", text: $draft.location)
+                    .focused($locationFocused)
+                    .submitLabel(.done)
+                    .onChange(of: draft.location) { _, text in
+                        if text == pickedLocation { return }
+                        pickedLocation = nil
+                        if locationFocused { places.search(text) }
+                    }
+                    .onChange(of: locationFocused) { _, focused in
+                        if focused {
+                            places.startNearby()
+                            if pickedLocation == nil { places.search(draft.location) }
+                        } else {
+                            places.clear()
+                        }
+                    }
+                if locationFocused && !places.suggestions.isEmpty {
+                    PlaceSuggestionRows(suggestions: places.suggestions) { place in
+                        pickedLocation = place.locationText
+                        draft.location = place.locationText
+                        places.clear()
+                        locationFocused = false
+                    }
+                }
+            }
+        }
+        .padding(.vertical, Self.rowPadding)
+    }
+
+    /// All day, then Starts and Ends: the label on top, then the date and time from the
+    /// left, so the time field sits near the middle of the screen with room to drag
+    /// either way. Then the time zone.
+    private var timeRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PaneRow(icon: "clock") {
+                Toggle("All day", isOn: Binding(
+                    get: { draft.isAllDay },
+                    set: { draft.setAllDay($0) }
+                ))
+            }
+            .padding(.vertical, 6)
+
+            PaneRow(icon: nil) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Starts")
+                        .foregroundStyle(Color.dimmedText)
+                    HStack(spacing: 6) {
+                        DatePicker("Starts", selection: Binding(
+                            get: { draft.start },
+                            set: { draft.moveStart(to: Self.date($0, keepingTimeOf: draft.start, in: draft.startZone), keepingDuration: durationLinked) }
+                        ), displayedComponents: [.date])
+                        .labelsHidden()
+                        if !draft.isAllDay {
+                            DragTimeField(label: "Starts", time: draft.start, onChange: { draft.moveStart(to: $0, keepingDuration: durationLinked) }, scrub: timeScrub)
+                        }
+                    }
+                }
+                .environment(\.timeZone, draft.isAllDay ? .current : draft.startZone)
+            }
+            .padding(.top, 4)
+
+            PaneRow(icon: nil) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Ends")
+                        .foregroundStyle(Color.dimmedText)
+                    HStack(spacing: 6) {
+                        DatePicker("Ends", selection: Binding(
+                            get: { draft.end },
+                            set: { draft.end = Self.date($0, keepingTimeOf: draft.end, in: draft.endZone) }
+                        ), in: Self.startOfDay(draft.start, in: draft.endZone)..., displayedComponents: [.date])
+                        .labelsHidden()
+                        if !draft.isAllDay {
+                            DragTimeField(label: "Ends", time: draft.end, isInvalid: endsBeforeStart, onChange: { draft.end = $0 }, scrub: timeScrub)
+                                // The duration and its link sit on the "Ends" line,
+                                // centered over the time fields, without taking any
+                                // room of their own.
+                                .overlay(alignment: .top) {
+                                    durationRow
+                                        .fixedSize()
+                                        .frame(height: Self.durationHeight)
+                                        .offset(y: -(Self.durationHeight + 8))
+                                }
+                        }
+                    }
+                }
+                .environment(\.timeZone, draft.isAllDay ? .current : draft.endZone)
+            }
+            .padding(.top, 10)
+            .padding(.bottom, draft.isAllDay ? Self.rowPadding : 4)
+
+            if !draft.isAllDay {
+                NavigationLink {
+                    TimeZoneOptionsView(draft: $draft)
+                } label: {
+                    PaneRow(icon: "globe") {
+                        HStack {
+                            Text("Time zone")
+                                .foregroundStyle(Color.primary)
+                            Spacer(minLength: 12)
+                            PaneValue(text: draft.isFloating ? "Floating" : TimeZoneNames.summary(start: draft.startZone, end: draft.endZone, at: draft.start))
+                        }
+                    }
+                    .padding(.vertical, Self.rowPadding)
+                }
+                .buttonStyle(PanePlainButtonStyle())
+            }
+        }
+    }
+
+    private var repeatRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PaneRow(icon: "arrow.triangle.2.circlepath") {
+                if isSeries && !seriesLoaded {
+                    HStack {
+                        Text("Repeat")
+                        Spacer()
+                        ProgressView().controlSize(.small)
+                    }
+                } else if draft.recurrenceUnreadable || seriesLoadFailed {
+                    HStack {
+                        Text("Repeat")
+                        Spacer()
+                        Text(seriesLoadFailed ? "Couldn’t load" : "Custom")
+                            .foregroundStyle(Color.dimmedText)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        NavigationLink {
+                            RepeatOptionsView(recurrence: $draft.recurrence, start: draft.start, allowsNever: !isSeries)
+                        } label: {
+                            HStack {
+                                Text("Repeat")
+                                    .foregroundStyle(Color.primary)
+                                Spacer(minLength: 12)
+                                PaneValue(text: draft.recurrence?.summary(start: draft.start) ?? "Never")
+                            }
+                        }
+                        .buttonStyle(PanePlainButtonStyle())
+                        if let recurrence = Binding($draft.recurrence) {
+                            EndRepeatRows(recurrence: recurrence, start: draft.start, earliest: seriesStart)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, Self.rowPadding)
+            if let note = repeatNote {
+                PaneCaption(note)
+                    .padding(.top, -4)
+                    .padding(.bottom, Self.rowPadding)
+            }
+        }
+    }
+
+    private var repeatNote: String? {
+        if seriesLoadFailed {
+            return "Couldn’t load how this series repeats. Other changes still save."
+        } else if draft.recurrenceUnreadable {
+            return "This series repeats in a way the app can’t edit yet. Change it in Google Calendar."
+        } else if isSeries && seriesLoaded {
+            return isGenerated
+                ? "The app makes these dates as single events in Google. A new repeat applies from this event on."
+                : "A new repeat applies from this event on, or to the whole series."
+        } else if draft.recurrence?.isAppGenerated == true {
+            return "The app will make these dates as single events in Google and keep them up to date."
+        } else if !isSeries, let first = draft.firstOccurrenceIfMoved {
+            return "Starts \(first.formatted(.dateTime.weekday(.wide).month(.wide).day())), the first day that fits."
+        }
+        return nil
+    }
+
+    /// The calendar, from a menu, and the event's own color.
+    private var calendarRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PaneRow(icon: "calendar") {
+                Menu {
+                    Picker("Calendar", selection: $draft.calendarID) {
+                        ForEach(store.writableCalendars) { calendar in
+                            Label {
+                                Text(calendar.name)
+                            } icon: {
+                                Image(systemName: "circle.fill")
+                                    .foregroundStyle(Color(hex: calendar.backgroundHex))
+                            }
+                            .tag(calendar.id)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(Color(hex: calendarHex))
+                            .frame(width: 9, height: 9)
+                        Text(store.writableCalendars.first { $0.id == draft.calendarID }?.name ?? "Calendar")
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 12)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.faded(.label, by: 0.65))
+                    }
+                    .contentShape(Rectangle())
+                }
+            }
+            .padding(.top, Self.rowPadding)
+            .padding(.bottom, 4)
+            PaneRow(icon: "paintpalette", alignment: .center) {
+                EventColorPicker(colorID: $draft.colorID, calendarHex: calendarHex)
+            }
+            .padding(.bottom, 4)
+            if isRecurring {
+                PaneCaption(calendarChanged
+                    ? "This is a repeating event. Moving it to another calendar moves the whole series."
+                    : "This is a repeating event. When you save, you’ll choose whether changes apply to this event only or to all events in the series.")
+                    .padding(.bottom, Self.rowPadding)
+            }
         }
     }
 

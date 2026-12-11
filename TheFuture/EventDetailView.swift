@@ -24,103 +24,17 @@ struct EventDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(store.colors(for: event).background)
-                        .frame(width: 12, height: 12)
-                    Text(event.title)
-                        .font(.title2.weight(.semibold))
-                        .strikethrough(event.selfDeclined)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if store.canEdit(event) {
-                        Button("Edit") { editing = true }
-                            .font(.body.weight(.medium))
-                    }
-                }
-
-                if canRespond {
-                    responseBar
-                }
-
-                VStack(alignment: .leading, spacing: 14) {
-                    DetailRow(icon: "clock") {
-                        Text(EventFormat.when(event))
-                    }
-                    if event.isFloating {
-                        DetailRow(icon: "globe") {
-                            Text("Floating time zone")
-                        }
-                    }
-                    if let zones = event.foreignTimeZones {
-                        DetailRow(icon: "globe") {
-                            Text(EventFormat.inOwnZones(event, start: zones.start, end: zones.end))
-                        }
-                    }
-                    if let calendar = store.calendar(for: event) {
-                        DetailRow(icon: "calendar") {
-                            Text(calendar.name)
-                        }
-                    }
-                    if let location = event.location, !location.isEmpty {
-                        DetailRow(icon: "mappin.and.ellipse") {
-                            if let url = mapsApp.url(for: location) {
-                                Link(location, destination: url)
-                                    .multilineTextAlignment(.leading)
-                                    .contextMenu {
-                                        ForEach(MapsApp.allCases) { app in
-                                            if let other = app.url(for: location) {
-                                                Link(destination: other) {
-                                                    Label("Open in \(app.name)", systemImage: "map")
-                                                }
-                                            }
-                                        }
-                                        Button {
-                                            UIPasteboard.general.string = location
-                                        } label: {
-                                            Label("Copy", systemImage: "doc.on.doc")
-                                        }
-                                    }
-                            } else {
-                                Text(location)
-                            }
-                        }
-                    }
-                    if let link = event.videoLink, let url = URL(string: link) {
-                        DetailRow(icon: "video") {
-                            Link("Join video call", destination: url)
-                        }
-                    }
-                    if let organizer = event.organizer, event.attendees.isEmpty {
-                        DetailRow(icon: "person") {
-                            Text(organizer)
-                        }
-                    }
-                }
-
-                if !event.attendees.isEmpty {
-                    attendeeList
-                }
-
-                if let notes {
-                    Divider()
-                    Text(notes)
-                        .font(.callout)
-                        .textSelection(.enabled)
-                }
-
-                if let link = event.htmlLink, let url = URL(string: link) {
-                    Divider()
-                    Link("Open in Google Calendar", destination: url)
-                        .font(.callout)
-                }
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                content
+                    .padding(.top, 4)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(20)
-            .padding(.top, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .scrollBounceBehavior(.basedOnSize)
         }
+        .background(Color.paneBackground)
         .task(id: event) {
             if let raw = event.notes, !raw.isEmpty {
                 notes = EventFormat.notes(raw)
@@ -165,6 +79,135 @@ struct EventDetailView: View {
         }
     }
 
+    /// The title with the event's color and Edit. It's also the pane's drag handle.
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: PaneMetrics.iconGap) {
+            Circle()
+                .fill(store.colors(for: event).background)
+                .frame(width: 11, height: 11)
+                .frame(width: PaneMetrics.iconWidth)
+            Text(event.title)
+                .font(.system(size: 20, weight: .semibold))
+                .strikethrough(event.selfDeclined)
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if store.canEdit(event) {
+                Button {
+                    editing = true
+                } label: {
+                    Text("Edit")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(PanePlainButtonStyle())
+                .padding(.trailing, -10)
+            }
+        }
+        .padding(.horizontal, PaneMetrics.margin)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity)
+        .paneGrabArea()
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let when = EventFormat.whenLines(event)
+            PaneRow(icon: "clock") {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(when.first)
+                    if let second = when.second {
+                        Text(second)
+                            .foregroundStyle(Color.dimmedText)
+                            .monospacedDigit()
+                    }
+                }
+            }
+            if event.isFloating {
+                PaneRow(icon: "globe") {
+                    Text("Floating time zone")
+                }
+            }
+            if let zones = event.foreignTimeZones {
+                PaneRow(icon: "globe") {
+                    Text(EventFormat.inOwnZones(event, start: zones.start, end: zones.end))
+                }
+            }
+            if let location = event.location, !location.isEmpty {
+                PaneRow(icon: "mappin.and.ellipse") {
+                    locationText(location)
+                }
+            }
+            if let link = event.videoLink, let url = URL(string: link) {
+                PaneRow(icon: "video") {
+                    Link("Join video call", destination: url)
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            if let calendar = store.calendar(for: event) {
+                PaneRow(icon: "calendar") {
+                    Text(calendar.name)
+                }
+            }
+            if let organizer = event.organizer, event.attendees.isEmpty {
+                PaneRow(icon: "person") {
+                    Text(organizer)
+                }
+            }
+
+            if canRespond {
+                responseBar
+                    .padding(.top, 2)
+            }
+
+            if !event.attendees.isEmpty {
+                attendeeList
+            }
+
+            if let notes {
+                PaneRow(icon: "text.alignleft") {
+                    Text(notes)
+                        .textSelection(.enabled)
+                }
+            }
+
+            if let link = event.htmlLink, let url = URL(string: link) {
+                PaneRow(icon: "arrow.up.right.square") {
+                    Link("Open in Google Calendar", destination: url)
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+        }
+        .font(.system(size: 15))
+    }
+
+    @ViewBuilder
+    private func locationText(_ location: String) -> some View {
+        if let url = mapsApp.url(for: location) {
+            Link(location, destination: url)
+                .foregroundStyle(Color.accentColor)
+                .multilineTextAlignment(.leading)
+                .contextMenu {
+                    ForEach(MapsApp.allCases) { app in
+                        if let other = app.url(for: location) {
+                            Link(destination: other) {
+                                Label("Open in \(app.name)", systemImage: "map")
+                            }
+                        }
+                    }
+                    Button {
+                        UIPasteboard.general.string = location
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                    }
+                }
+        } else {
+            Text(location)
+        }
+    }
+
     /// An invitation from someone else, on a calendar the user can write to.
     private var canRespond: Bool {
         event.isInvitation && store.calendar(for: event)?.canEdit == true
@@ -172,23 +215,22 @@ struct EventDetailView: View {
 
     /// Yes, No and Maybe, like Google's "Going?" row, with whether to email the organizer.
     private var responseBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("Going?")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.trailing, 4)
-                responseButton("Yes", value: "accepted")
-                responseButton("No", value: "declined")
-                responseButton("Maybe", value: "tentative")
+        PaneRow(icon: "envelope", alignment: .center) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    responseButton("Yes", value: "accepted")
+                    responseButton("No", value: "declined")
+                    responseButton("Maybe", value: "tentative")
+                }
+                Toggle(isOn: $notifyOrganizer) {
+                    Text(organizerName.map { "Email \($0)" } ?? "Email the organizer")
+                        .font(.footnote)
+                        .foregroundStyle(Color.dimmedText)
+                        .lineLimit(1)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
             }
-            Toggle(isOn: $notifyOrganizer) {
-                Text(organizerName.map { "Email \($0)" } ?? "Email the organizer")
-                    .font(.footnote)
-                    .foregroundStyle(Color.dimmedText)
-                    .lineLimit(1)
-            }
-            .toggleStyle(.switch)
-            .controlSize(.mini)
         }
     }
 
@@ -213,10 +255,10 @@ struct EventDetailView: View {
                     ProgressView().controlSize(.small)
                 }
             }
-            .font(.callout.weight(current ? .semibold : .regular))
+            .font(.system(size: 14, weight: current ? .semibold : .regular))
             .foregroundStyle(current ? Color.white : Color.primary)
-            .frame(minWidth: 64)
-            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
             .background(
                 Capsule().fill(current ? color : Color.clear)
             )
@@ -243,47 +285,33 @@ struct EventDetailView: View {
     }
 
     private var attendeeList: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(event.attendees.count == 1 ? "1 guest" : "\(event.attendees.count) guests")
-                    .font(.subheadline.weight(.semibold))
-                if let summary = EventFormat.responseSummary(event.attendees) {
-                    Text(summary)
-                        .font(.caption)
-                        .foregroundStyle(Color.dimmedText)
+        PaneRow(icon: "person.2") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(event.attendees.count == 1 ? "1 guest" : "\(event.attendees.count) guests")
+                    if let summary = EventFormat.responseSummary(event.attendees) {
+                        Text(summary)
+                            .font(.footnote)
+                            .foregroundStyle(Color.dimmedText)
+                    }
                 }
-            }
-            ForEach(EventFormat.sortedGuests(event.attendees), id: \.email) { person in
-                HStack(spacing: 10) {
-                    Image(systemName: EventFormat.responseIcon(person.response))
-                        .foregroundStyle(EventFormat.responseColor(person.response))
-                        .frame(width: 20)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(person.displayName + (person.isSelf ? " (you)" : ""))
-                            .font(.callout)
-                        if let caption = EventFormat.guestCaption(person) {
-                            Text(caption)
-                                .font(.caption)
-                                .foregroundStyle(Color.dimmedText)
+                ForEach(EventFormat.sortedGuests(event.attendees), id: \.email) { person in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: EventFormat.responseIcon(person.response))
+                            .font(.system(size: 12))
+                            .foregroundStyle(EventFormat.responseColor(person.response))
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(person.displayName + (person.isSelf ? " (you)" : ""))
+                                .font(.system(size: 14))
+                            if let caption = EventFormat.guestCaption(person) {
+                                Text(caption)
+                                    .font(.caption)
+                                    .foregroundStyle(Color.dimmedText)
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-struct DetailRow<Content: View>: View {
-    let icon: String
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Image(systemName: icon)
-                .foregroundStyle(Color.dimmedText)
-                .frame(width: 20)
-            content
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -299,6 +327,33 @@ enum EventFormat {
         }
         f.timeStyle = .short
         return f.string(from: event.start, to: event.end)
+    }
+
+    /// The event's day on the first line and its times on the second, such as
+    /// "Thursday, December 11" and "9:00 – 10:00 AM". Events spanning days give
+    /// their whole range on the first line. The year shows only when it isn't this one.
+    static func whenLines(_ event: CalendarEvent) -> (first: String, second: String?) {
+        let cal = Calendar.current
+        let lastDay = event.isAllDay
+            ? max(cal.date(byAdding: .day, value: -1, to: event.end) ?? event.start, event.start)
+            : event.lastMoment
+        let thisYear = cal.isDate(event.start, equalTo: Date(), toGranularity: .year)
+            && cal.isDate(lastDay, equalTo: Date(), toGranularity: .year)
+        let day = Date.FormatStyle.dateTime.weekday(.wide).month(.wide).day()
+        let dayStyle = thisYear ? day : day.year()
+        if cal.isDate(event.start, inSameDayAs: lastDay) {
+            let dayText = event.start.formatted(dayStyle)
+            if event.isAllDay { return (dayText, "All day") }
+            let f = DateIntervalFormatter()
+            f.dateStyle = .none
+            f.timeStyle = .short
+            return (dayText, f.string(from: event.start, to: event.end))
+        }
+        let f = DateIntervalFormatter()
+        f.dateTemplate = event.isAllDay
+            ? (thisYear ? "EEEMMMd" : "EEEMMMdy")
+            : (thisYear ? "EEEMMMdjmm" : "EEEMMMdyjmm")
+        return (f.string(from: event.start, to: event.isAllDay ? lastDay : event.end), event.isAllDay ? "All day" : nil)
     }
 
     /// The times on the clocks of the event's own zones, such as

@@ -15,83 +15,89 @@ struct GuestsSection: View {
     @FocusState private var entryFocused: Bool
 
     var body: some View {
-        Section {
-            ForEach(draft.guests, id: \.self) { email in
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        if let name = name(for: email) {
-                            Text(name)
-                            Text(email)
-                                .font(.caption)
-                                .foregroundStyle(Color.dimmedText)
-                        } else {
-                            Text(email)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Button {
-                        remove(email)
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(Color.dimmedText)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove \(email)")
-                }
-            }
-            .onDelete { offsets in
-                draft.guests.remove(atOffsets: offsets)
-            }
-
-            TextField("Add guests", text: $entry)
-                .keyboardType(.emailAddress)
-                .textContentType(.emailAddress)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.done)
-                .focused($entryFocused)
-                .onSubmit(addEntry)
-                .task { people = store.knownPeople }
-                .onChange(of: entry) { _, text in
-                    // Typing a comma, space or semicolon adds what came before it.
-                    if let last = text.last, ", ;".contains(last) { addEntry() }
-                }
-
-            ForEach(suggestions, id: \.email) { person in
-                Button {
-                    add(person.email)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "person.crop.circle.badge.plus")
-                            .foregroundStyle(Color.accentColor)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(person.displayName)
-                                .foregroundStyle(Color.primary)
-                            if person.name != nil {
-                                Text(person.email)
-                                    .font(.caption)
-                                    .foregroundStyle(Color.dimmedText)
+        VStack(alignment: .leading, spacing: 0) {
+            PaneRow(icon: "person.2") {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(draft.guests, id: \.self) { email in
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                if let name = name(for: email) {
+                                    Text(name)
+                                    Text(email)
+                                        .font(.caption)
+                                        .foregroundStyle(Color.dimmedText)
+                                } else {
+                                    Text(email)
+                                }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                remove(email)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Color.dimmedText)
+                                    .frame(width: 24, height: 24)
+                            }
+                            .buttonStyle(PanePlainButtonStyle())
+                            .accessibilityLabel("Remove \(email)")
                         }
+                    }
+
+                    TextField("Add guests", text: $entry)
+                        .keyboardType(.emailAddress)
+                        .textContentType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .focused($entryFocused)
+                        .onSubmit(addEntry)
+                        .task { people = store.knownPeople }
+                        .onChange(of: entry) { _, text in
+                            // Typing a comma, space or semicolon adds what came before it.
+                            if let last = text.last, ", ;".contains(last) { addEntry() }
+                        }
+
+                    ForEach(suggestions, id: \.email) { person in
+                        Button {
+                            add(person.email)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Color.dimmedText)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(person.displayName)
+                                        .foregroundStyle(Color.primary)
+                                    if person.name != nil {
+                                        Text(person.email)
+                                            .font(.caption)
+                                            .foregroundStyle(Color.dimmedText)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(PanePlainButtonStyle())
+                    }
+
+                    if !draft.guests.isEmpty {
+                        Toggle("Guests can modify event", isOn: $draft.guestsCanModify)
+                        Toggle("Guests can invite others", isOn: $draft.guestsCanInviteOthers)
+                        Toggle("Guests can see guest list", isOn: $draft.guestsCanSeeOtherGuests)
+                    }
+                    if !draft.guests.isEmpty || hadGuests {
+                        Toggle("Email guests", isOn: $notifyGuests)
                     }
                 }
             }
-
-            if !draft.guests.isEmpty {
-                Toggle("Guests can modify event", isOn: $draft.guestsCanModify)
-                Toggle("Guests can invite others", isOn: $draft.guestsCanInviteOthers)
-                Toggle("Guests can see guest list", isOn: $draft.guestsCanSeeOtherGuests)
-            }
+            .padding(.vertical, 10)
             if !draft.guests.isEmpty || hadGuests {
-                Toggle("Email guests", isOn: $notifyGuests)
-            }
-        } header: {
-            Text("Guests")
-        } footer: {
-            if !draft.guests.isEmpty || hadGuests {
-                Text(notifyGuests
+                PaneCaption(notifyGuests
                      ? "Guests get an email invitation, and an update when you change or delete the event."
                      : "Guests see the change in their calendars but get no email.")
+                    .padding(.top, -2)
+                    .padding(.bottom, 10)
             }
         }
     }

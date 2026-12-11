@@ -41,21 +41,12 @@ struct EventColorPicker: View {
     let calendarHex: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Color")
-                Spacer()
-                Text(GoogleEventColor.with(id: colorID)?.name ?? "Calendar color")
-                    .foregroundStyle(.secondary)
-            }
-            HStack(spacing: 0) {
-                swatch(nil, hex: calendarHex)
-                ForEach(GoogleEventColor.all) { option in
-                    swatch(option.id, hex: option.hex)
-                }
+        HStack(spacing: 0) {
+            swatch(nil, hex: calendarHex)
+            ForEach(GoogleEventColor.all) { option in
+                swatch(option.id, hex: option.hex)
             }
         }
-        .padding(.vertical, 2)
     }
 
     private func swatch(_ id: String?, hex: String) -> some View {
@@ -85,7 +76,7 @@ struct EventColorPicker: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 30)
+            .frame(height: 28)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

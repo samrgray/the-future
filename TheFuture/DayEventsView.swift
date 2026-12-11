@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Every event on one day, opened from a day cell or "+N more".
+/// Every event on one day, opened from a day cell or "+N more". The date and the
+/// day's forecast share one row at the top, which is also the pane's drag handle.
 struct DayEventsView: View {
     let date: Date
     /// Called when an event in the list is tapped; the pane then shows that event's details.
@@ -11,72 +12,98 @@ struct DayEventsView: View {
     @State private var adding = false
 
     var body: some View {
-        NavigationStack {
-            let events = store.events(on: date)
-            List {
-                if let forecast = weather.forecast(on: date, calendar: .current) {
-                    DayForecastView(weather: forecast.weather, details: forecast.details)
-                        .listRowBackground(Color.clear)
-                }
-                if events.isEmpty {
-                    Text("No events")
-                        .foregroundStyle(Color.dimmedText)
-                        .listRowBackground(Color.clear)
-                }
-                ForEach(events) { event in
-                    Button {
-                        onOpenEvent(event)
-                    } label: {
-                        HStack(spacing: 12) {
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .strokeBorder(store.colors(for: event).background, lineWidth: 1)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                        .fill(event.needsResponse ? Color.clear : store.colors(for: event).background)
-                                )
-                                .frame(width: 4)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(event.title)
-                                    .strikethrough(event.selfDeclined)
-                                    .lineLimit(2)
-                                Text(EventFormat.timeRange(event, on: date))
-                                    .font(.caption)
-                                    .foregroundStyle(Color.dimmedText)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(Color.faded(.label, by: 0.7))
-                        }
-                        .padding(.vertical, 2)
-                        .contentShape(Rectangle())
+        let events = store.events(on: date)
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if events.isEmpty {
+                        Text("No events")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.dimmedText)
+                            .padding(.horizontal, PaneMetrics.margin)
+                            .padding(.vertical, 8)
                     }
-                    .buttonStyle(.plain)
-                    .listRowBackground(Color.clear)
-                }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .navigationTitle(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        adding = true
-                    } label: {
-                        Image(systemName: "plus")
+                    ForEach(events) { event in
+                        row(event)
                     }
-                    .accessibilityLabel("New event")
-                    .disabled(store.defaultCalendarID == nil)
                 }
+                .padding(.bottom, 24)
             }
-            .containerBackground(Color.paneBackground, for: .navigation)
-            .sheet(isPresented: $adding) {
-                if let calendarID = store.defaultCalendarID {
-                    EventEditorView(newOn: date, calendarID: calendarID)
-                        .environmentObject(store)
-                }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(Color.paneBackground)
+        .sheet(isPresented: $adding) {
+            if let calendarID = store.defaultCalendarID {
+                EventEditorView(newOn: date, calendarID: calendarID)
+                    .environmentObject(store)
             }
         }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+                .font(.system(size: 17, weight: .semibold))
+                .lineLimit(1)
+                .layoutPriority(1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if let forecast = weather.forecast(on: date, calendar: .current) {
+                DayForecastView(weather: forecast.weather, details: forecast.details)
+            }
+            Button {
+                adding = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Color.primary)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(PanePlainButtonStyle())
+            .accessibilityLabel("New event")
+            .disabled(store.defaultCalendarID == nil)
+        }
+        .padding(.leading, PaneMetrics.margin)
+        .padding(.trailing, PaneMetrics.margin - 6)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .paneGrabArea()
+    }
+
+    private func row(_ event: CalendarEvent) -> some View {
+        let color = store.colors(for: event).background
+        return Button {
+            onOpenEvent(event)
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .strokeBorder(color, lineWidth: 1)
+                    .background(
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(event.needsResponse ? Color.clear : color)
+                    )
+                    .frame(width: 3)
+                    .padding(.vertical, 1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(event.title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.primary)
+                        .strikethrough(event.selfDeclined)
+                        .lineLimit(2)
+                    Text(EventFormat.timeRange(event, on: date))
+                        .font(.footnote)
+                        .foregroundStyle(Color.dimmedText)
+                        .monospacedDigit()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, PaneMetrics.margin)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PanePlainButtonStyle())
     }
 }
