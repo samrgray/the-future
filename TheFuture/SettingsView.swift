@@ -410,6 +410,8 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 24)
         .padding(.top, 6)
+        // A cached Apple forecast has no attribution until this launch asks for it.
+        .task { await weather.loadAttributionIfNeeded() }
     }
 
     /// Where the forecast comes from. Apple Weather requires its mark and a link to its sources.
