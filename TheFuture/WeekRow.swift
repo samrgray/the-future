@@ -121,7 +121,6 @@ struct WeekRow: View {
 
     @AppStorage(RowMetrics.eventFontKey) private var eventFont = RowMetrics.defaultEventFont
     @AppStorage(RowMetrics.shadeWeekendsKey) private var shadeWeekends = true
-    @AppStorage(WeatherSettings.enabledKey) private var showWeatherSetting = true
     @AppStorage(HolidaySettings.enabledKey) private var showHolidayArt = true
     private let cal = Calendar.current
 
@@ -195,26 +194,7 @@ struct WeekRow: View {
                         .allowsHitTesting(false)
                 }
 
-                // Horizontal lines only, along the top of each week. In a week holding a 1st,
-                // the old month's days and the new month's days each get their own top edge,
-                // and the old month's last days are closed off above the blank space.
-                // Hidden while weather is on, so the scenes can run from one week into the next.
-                if !showWeatherSetting {
-                Path { p in
-                    let c = firstOfMonthCol ?? 0
-                    let stepX = (CGFloat(c) * colWidth).rounded()
-                    if c > 0 {
-                        p.move(to: .zero)
-                        p.addLine(to: CGPoint(x: stepX, y: 0))
-                        p.move(to: CGPoint(x: 0, y: height))
-                        p.addLine(to: CGPoint(x: stepX, y: height))
-                    }
-                    p.move(to: CGPoint(x: stepX, y: gap))
-                    p.addLine(to: CGPoint(x: geo.size.width, y: gap))
-                }
-                .stroke(Color.gridLine, lineWidth: 0.5)
-                .allowsHitTesting(false)
-                }
+                // No lines between weeks (Sam, 2026-12-11), so the weather can run from one week into the next.
 
                 if let col = firstOfMonthCol {
                     // Sized so the three letters nearly fill the day's width.
