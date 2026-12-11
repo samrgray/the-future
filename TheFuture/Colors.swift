@@ -90,6 +90,13 @@ extension Color {
     /// than the day shades, so the menu reads as its own surface.
     static let menuBackground = Color.faded(.label, by: 0.9)
     static let menuDivider = Color.faded(.label, by: 0.8)
+    /// Grouped rows in the side menu: white on the gray menu in light mode, a raised
+    /// gray in dark mode.
+    static let menuCard = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.label.resolvedColor(with: traits).mixed(with: .black, amount: 0.84)
+            : .white
+    })
     /// Today's header strip and outline. System red adapts to dark mode.
     static let today = Color(uiColor: .systemRed)
 }

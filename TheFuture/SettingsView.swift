@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// Sync, calendar visibility and sign-out, shown in the side menu.
+/// The side menu: calendars, how the month looks, and sync, backup and account settings.
 struct SettingsView: View {
     @EnvironmentObject private var store: EventStore
     @EnvironmentObject private var auth: GoogleAuth
     @EnvironmentObject private var weather: WeatherStore
+    @EnvironmentObject private var backup: BackupManager
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(WeatherSettings.enabledKey) private var showWeather = true
     var onClose: () -> Void = {}
@@ -24,20 +25,29 @@ struct SettingsView: View {
     @AppStorage("moreCalendarsExpanded") private var moreExpanded = false
 
     enum MenuTab: String, CaseIterable, Identifiable {
-        case calendars, settings
+        case calendars, view, settings
         var id: String { rawValue }
-        var title: String { self == .calendars ? "Calendars" : "Settings" }
+        var title: String {
+            switch self {
+            case .calendars: return "Calendars"
+            case .view: return "View"
+            case .settings: return "Settings"
+            }
+        }
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                header
+            Group {
                 switch tab {
                 case .calendars: calendarsTab
+                case .view: viewTab
                 case .settings: settingsTab
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The tabs sit at the bottom, in thumb reach, level with the month's bottom bar.
+            .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
             .background(Color.menuBackground.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -45,82 +55,65 @@ struct SettingsView: View {
 
     // MARK: - Tabs
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 2) {
-                ForEach(MenuTab.allCases) { item in
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) { tab = item }
-                    } label: {
-                        Text(item.title)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(tab == item ? Color.primary : Color.secondary)
-                            .padding(.horizontal, 12)
-                            .frame(height: 28)
-                            .background {
-                                if tab == item {
-                                    Capsule()
-                                        .fill(Color(uiColor: .systemBackground))
-                                        .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
-                                        .matchedGeometryEffect(id: "tab", in: tabSpace)
-                                }
+    private var tabBar: some View {
+        HStack(spacing: 2) {
+            ForEach(MenuTab.allCases) { item in
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { tab = item }
+                } label: {
+                    Text(item.title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(tab == item ? Color.primary : Color.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 30)
+                        .background {
+                            if tab == item {
+                                Capsule()
+                                    .fill(Color.menuCard)
+                                    .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                                    .matchedGeometryEffect(id: "tab", in: tabSpace)
                             }
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(tab == item ? .isSelected : [])
+                        }
+                        .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == item ? .isSelected : [])
             }
-            .padding(2)
-            .background(Color.menuDivider.opacity(0.6), in: Capsule())
-
-            Spacer(minLength: 0)
-            Button {
-                onClose()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .background(Color.menuDivider.opacity(0.6), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close menu")
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
+        .padding(2)
+        .background(Color.menuDivider.opacity(0.6), in: Capsule())
+        .padding(.horizontal, 12)
+        .frame(height: 50)
+        .background(Color.menuBackground)
     }
 
     @Namespace private var tabSpace
 
-    /// Calendars, in the order Sam sets. Hold a row and drag to move it, including past
-    /// the More header into the collapsible section below. Hold without moving for options.
+    /// Calendars, in the order Sam sets, sitting at the bottom of the menu so they're easy
+    /// to reach. Hold a row and drag to move it, including past the More header into the
+    /// collapsible section below. Hold without moving for options.
     private var calendarsTab: some View {
         let items = displayedItems
-        return ScrollView {
-            VStack(spacing: 0) {
-                ForEach(items) { item in
-                    switch item {
-                    case .calendar(let calendar):
-                        calendarRow(calendar)
-                    case .moreHeader:
-                        moreHeader
+        return GeometryReader { geo in
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(items) { item in
+                        switch item {
+                        case .calendar(let calendar):
+                            calendarRow(calendar)
+                        case .moreHeader:
+                            moreHeader
+                        }
                     }
                 }
-
-                Text("Hold and drag a calendar to reorder it, or drop it under More to tuck it away. Hold without moving for more options.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
-                    .padding(.bottom, 24)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .bottom)
+                .animation(.snappy(duration: 0.2), value: items.map(\.id))
             }
-            .animation(.snappy(duration: 0.2), value: items.map(\.id))
+            .defaultScrollAnchor(.bottom)
+            .scrollIndicators(.hidden)
+            .scrollDisabled(dragID != nil)
         }
-        .scrollIndicators(.hidden)
-        .scrollDisabled(dragID != nil)
     }
 
     private enum CalendarItem: Identifiable, Hashable {
@@ -211,119 +204,109 @@ struct SettingsView: View {
         .accessibilityValue(moreExpanded ? "Expanded" : "Collapsed")
     }
 
-    private var settingsTab: some View {
+
+    /// How the month grid looks.
+    private var viewTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                sectionLabel("Sync")
-                syncRow
-                if !store.syncReport.isEmpty {
-                    NavigationLink {
-                        syncDetails
-                    } label: {
-                        MenuRow(icon: "list.bullet.rectangle", title: "Sync details", chevron: true)
+                sectionLabel("Month")
+                MenuCard {
+                    eventFontRow
+                    MenuCardDivider()
+                    MenuToggleRow(icon: "plus.rectangle", title: "Show + button", isOn: $showNewEventButton)
+                    MenuCardDivider()
+                    weatherRow
+                }
+                if showWeather { weatherFooter }
+
+                sectionLabel("Quick calendars")
+                MenuCard {
+                    MenuToggleRow(icon: "checklist", title: "Quick calendars bar",
+                                  isOn: $showQuickCalendars.animation(.snappy))
+                    if showQuickCalendars {
+                        MenuCardDivider()
+                        NavigationLink {
+                            QuickCalendarsPage()
+                        } label: {
+                            MenuRow(icon: "square.grid.2x2", title: "Calendars in bar",
+                                    value: "\(quickCount)", chevron: true)
+                        }
+                        .buttonStyle(MenuRowStyle())
                     }
-                    .buttonStyle(MenuRowStyle())
                 }
-                syncStatus
-
-                sectionLabel("Month view")
-                eventFontRow
-                newEventButtonRow
-                quickCalendarsRow
-                if showQuickCalendars {
-                    quickCalendarPicker
-                }
-                weatherRow
-
-                sectionLabel("Events")
-                mapsAppRow
-
-                sectionLabel("Backup")
-                BackupSection()
-
-                Rectangle()
-                    .fill(Color.menuDivider)
-                    .frame(height: 0.5)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 18)
-                    .padding(.bottom, 6)
-
-                Button {
-                    store.clear()
-                    auth.signOut()
-                    onClose()
-                } label: {
-                    MenuRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign out of Google", tint: .red)
-                }
-                .buttonStyle(MenuRowStyle())
+                MenuFooter("A row of checkboxes above the bottom bar, for turning calendars on and off quickly.")
             }
-            .padding(.bottom, 24)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
         }
         .scrollIndicators(.hidden)
     }
 
-    /// Turns on a bar of chosen calendars below the month, each with a checkbox.
-    private var quickCalendarsRow: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "checklist")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 24)
-            Text("Quick calendars bar")
-                .font(.system(size: 15))
-            Spacer(minLength: 0)
-            Toggle("Quick calendars bar", isOn: $showQuickCalendars.animation(.snappy))
-                .labelsHidden()
-                .tint(Color.accentColor)
-                .scaleEffect(0.8, anchor: .trailing)
-        }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 36)
-        .accessibilityElement(children: .combine)
+    private var quickCount: Int {
+        store.orderedCalendars.filter { store.quickCalendarIDs.contains($0.id) }.count
     }
 
-    /// Which calendars the quick bar lists. Separate from whether they're shown.
-    private var quickCalendarPicker: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Choose the calendars to list in the bar:")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 44)
-                .padding(.trailing, 16)
-                .padding(.vertical, 4)
-            ForEach(store.orderedCalendars) { calendar in
-                let picked = store.quickCalendarIDs.contains(calendar.id)
-                Button {
-                    if picked {
-                        store.quickCalendarIDs.remove(calendar.id)
-                    } else {
-                        store.quickCalendarIDs.insert(calendar.id)
+    /// Sync, maps, backup and the Google account.
+    private var settingsTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                sectionLabel("Google Calendar")
+                MenuCard {
+                    syncRow
+                    if !store.syncReport.isEmpty {
+                        MenuCardDivider()
+                        NavigationLink {
+                            syncDetails
+                        } label: {
+                            MenuRow(icon: "list.bullet.rectangle", title: "Sync details", chevron: true)
+                        }
+                        .buttonStyle(MenuRowStyle())
                     }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: picked ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 16))
-                            .foregroundStyle(picked ? Color.accentColor : Color.secondary)
-                            .frame(width: 24)
-                        Circle()
-                            .fill(Color(hex: calendar.backgroundHex))
-                            .frame(width: 8, height: 8)
-                        Text(calendar.name)
-                            .font(.system(size: 14))
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.leading, 34)
-                    .padding(.trailing, 16)
-                    .frame(minHeight: 30)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(MenuRowStyle())
-                .accessibilityLabel(calendar.name)
-                .accessibilityValue(picked ? "In quick bar" : "Not in quick bar")
+                if let message = store.errorMessage {
+                    MenuFooter(message, color: .red)
+                }
+
+                sectionLabel("Events")
+                MenuCard {
+                    mapsAppRow
+                }
+
+                sectionLabel("Backup")
+                MenuCard {
+                    NavigationLink {
+                        BackupPage()
+                    } label: {
+                        MenuRow(icon: "externaldrive", title: "Backup", detail: backupSummary, chevron: true)
+                    }
+                    .buttonStyle(MenuRowStyle())
+                }
+
+                MenuCard {
+                    Button {
+                        store.clear()
+                        auth.signOut()
+                        onClose()
+                    } label: {
+                        MenuRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign out of Google", tint: .red)
+                    }
+                    .buttonStyle(MenuRowStyle())
+                }
+                .padding(.top, 24)
             }
+            .padding(.top, 8)
+            .padding(.bottom, 16)
         }
-        .transition(.opacity)
+        .scrollIndicators(.hidden)
+    }
+
+    private var backupSummary: String {
+        if !backup.hasFolder { return "Not set up" }
+        if let error = backup.lastError, !error.isEmpty { return "Last backup failed" }
+        if let last = backup.lastBackup {
+            return "Backed up \(last.formatted(.relative(presentation: .named)))"
+        }
+        return backup.isEnabled ? "Not backed up yet" : "Daily backups off"
     }
 
     private func sectionLabel(_ text: String) -> some View {
@@ -331,9 +314,9 @@ struct SettingsView: View {
             .font(.system(size: 11, weight: .semibold))
             .tracking(0.6)
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 4)
+            .padding(.horizontal, 24)
+            .padding(.top, 18)
+            .padding(.bottom, 6)
     }
 
     private var syncRow: some View {
@@ -344,37 +327,18 @@ struct SettingsView: View {
                 syncing = false
             }
         } label: {
-            MenuRow(icon: "arrow.triangle.2.circlepath", title: "Sync with Google Calendar", busy: syncing)
+            MenuRow(icon: "arrow.triangle.2.circlepath", title: "Sync now",
+                    detail: store.lastSynced.map { "Last synced \($0.formatted(.relative(presentation: .named)))" },
+                    busy: syncing)
         }
         .buttonStyle(MenuRowStyle())
         .disabled(syncing)
     }
 
-    @ViewBuilder
-    private var syncStatus: some View {
-        if let message = store.errorMessage {
-            statusText(message).foregroundStyle(.red)
-        } else if let last = store.lastSynced {
-            statusText("Last synced \(last.formatted(.relative(presentation: .named))).")
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func statusText(_ text: String) -> some View {
-        Text(text)
-            .font(.caption)
-            .padding(.leading, 44)
-            .padding(.trailing, 16)
-            .padding(.top, 2)
-    }
-
     /// Event text size in the month grid. The grid beside the menu updates as it changes.
     private var eventFontRow: some View {
         HStack(spacing: 10) {
-            Image(systemName: "textformat.size")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 24)
+            MenuIcon("textformat.size")
             Text("Event text")
                 .font(.system(size: 15))
             Spacer(minLength: 0)
@@ -382,7 +346,7 @@ struct SettingsView: View {
                 fontStepButton("minus", by: -1)
                 Text("\(Int(eventFont))")
                     .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                    .frame(minWidth: 26)
+                    .frame(minWidth: 22)
                 fontStepButton("plus", by: 1)
             }
             .background(Color.menuDivider.opacity(0.6), in: Capsule())
@@ -397,47 +361,30 @@ struct SettingsView: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 36)
+        .padding(.horizontal, 12)
+        .frame(minHeight: MenuRow.height)
     }
 
     /// Faint animated weather in the next two weeks' days, from where the phone is.
     private var weatherRow: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "cloud.sun")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 24)
-                Text("Weather in days")
-                    .font(.system(size: 15))
-                Spacer(minLength: 0)
-                Toggle("Weather in days", isOn: $showWeather)
-                    .labelsHidden()
-                    .tint(Color.accentColor)
-                    .scaleEffect(0.8, anchor: .trailing)
+        MenuToggleRow(icon: "cloud.sun", title: "Weather in days", isOn: $showWeather)
+            .onChange(of: showWeather) { _, on in
+                if on { weather.refreshIfStale(force: true) }
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 36)
-            .accessibilityElement(children: .combine)
-            if showWeather, let problem = weather.problem {
+    }
+
+    /// Any weather problem, then where the forecast comes from.
+    private var weatherFooter: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let problem = weather.problem {
                 Text(problem)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .padding(.leading, 50)
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 4)
             }
-            if showWeather {
-                weatherSource
-                    .padding(.leading, 50)
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 6)
-            }
+            weatherSource
         }
-        .onChange(of: showWeather) { _, on in
-            if on { weather.refreshIfStale(force: true) }
-        }
+        .padding(.horizontal, 24)
+        .padding(.top, 6)
     }
 
     /// Where the forecast comes from. Apple Weather requires its mark and a link to its sources.
@@ -461,35 +408,13 @@ struct SettingsView: View {
         }
     }
 
-    /// Whether the bottom bar has a + button. Holding a day starts a new event either way.
-    private var newEventButtonRow: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "plus.rectangle")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 24)
-            Text("Show + button")
-                .font(.system(size: 15))
-            Spacer(minLength: 0)
-            Toggle("Show + button", isOn: $showNewEventButton)
-                .labelsHidden()
-                .tint(Color.accentColor)
-                .scaleEffect(0.8, anchor: .trailing)
-        }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 36)
-        .accessibilityElement(children: .combine)
-    }
-
     /// The app a tapped location opens in. Long-pressing a location offers all of them.
     private var mapsAppRow: some View {
         HStack(spacing: 10) {
-            Image(systemName: "map")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 24)
+            MenuIcon("map")
             Text("Open locations in")
                 .font(.system(size: 15))
+                .lineLimit(1)
             Spacer(minLength: 0)
             Picker("Open locations in", selection: $mapsApp) {
                 ForEach(MapsApp.allCases) { app in
@@ -498,10 +423,11 @@ struct SettingsView: View {
             }
             .labelsHidden()
             .pickerStyle(.menu)
-            .tint(Color.primary)
+            .tint(Color.secondary)
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 36)
+        .padding(.leading, 12)
+        .padding(.trailing, 2)
+        .frame(minHeight: MenuRow.height)
     }
 
     private func fontStepButton(_ icon: String, by step: Double) -> some View {
@@ -511,7 +437,7 @@ struct SettingsView: View {
         } label: {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .bold))
-                .frame(width: 30, height: 26)
+                .frame(width: 30, height: 28)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -638,34 +564,212 @@ struct SettingsView: View {
 
 /// A compact icon-and-title row for the side menu.
 struct MenuRow: View {
+    static let height: CGFloat = 44
+
     let icon: String
     let title: String
+    /// A second line under the title, such as when something last happened.
+    var detail: String? = nil
+    /// A short value on the right, before the chevron.
+    var value: String? = nil
     var tint: Color = .primary
     var busy = false
     var chevron = false
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(tint == .primary ? Color.accentColor : tint)
-                .frame(width: 24)
-            Text(title)
-                .font(.system(size: 15))
-                .foregroundStyle(tint)
-                .lineLimit(1)
+            MenuIcon(icon, tint: tint == .primary ? Color.accentColor : tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 15))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                if let detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
             Spacer(minLength: 0)
             if busy {
                 ProgressView().controlSize(.small)
-            } else if chevron {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+            } else {
+                if let value {
+                    Text(value)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                }
+                if chevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
             }
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 36)
+        .padding(.horizontal, 12)
+        .padding(.vertical, detail == nil ? 0 : 6)
+        .frame(minHeight: Self.height)
         .contentShape(Rectangle())
+    }
+}
+
+/// A row's leading symbol, at a fixed width so titles line up.
+struct MenuIcon: View {
+    let name: String
+    var tint: Color = .accentColor
+
+    init(_ name: String, tint: Color = .accentColor) {
+        self.name = name
+        self.tint = tint
+    }
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(tint)
+            .frame(width: 24)
+    }
+}
+
+/// An icon, a title and a switch.
+struct MenuToggleRow: View {
+    let icon: String
+    let title: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            MenuIcon(icon)
+            Text(title)
+                .font(.system(size: 15))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Toggle(title, isOn: $isOn)
+                .labelsHidden()
+                .tint(Color.accentColor)
+                .scaleEffect(0.8, anchor: .trailing)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: MenuRow.height)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A rounded group of rows on the menu's background, like a grouped list.
+struct MenuCard<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+        .background(Color.menuCard)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 12)
+    }
+}
+
+/// A hairline between rows in a card, starting under the titles.
+struct MenuCardDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color.menuDivider)
+            .frame(height: 0.5)
+            .padding(.leading, 46)
+    }
+}
+
+/// Small explanatory text under a card.
+struct MenuFooter: View {
+    let text: String
+    var color: Color = .secondary
+    init(_ text: String, color: Color = .secondary) {
+        self.text = text
+        self.color = color
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 24)
+            .padding(.top, 6)
+    }
+}
+
+/// Which calendars the quick bar lists. Separate from whether they're shown.
+struct QuickCalendarsPage: View {
+    @EnvironmentObject private var store: EventStore
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                MenuCard {
+                    ForEach(Array(store.orderedCalendars.enumerated()), id: \.element.id) { index, calendar in
+                        if index > 0 { MenuCardDivider() }
+                        row(calendar)
+                    }
+                }
+                MenuFooter("Checked calendars get a checkbox in the bar above the bottom bar.")
+            }
+            .padding(.vertical, 12)
+        }
+        .scrollIndicators(.hidden)
+        .background(Color.menuBackground.ignoresSafeArea())
+        .navigationTitle("Quick calendars")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+    }
+
+    private func row(_ calendar: GCalendar) -> some View {
+        let picked = store.quickCalendarIDs.contains(calendar.id)
+        return Button {
+            if picked {
+                store.quickCalendarIDs.remove(calendar.id)
+            } else {
+                store.quickCalendarIDs.insert(calendar.id)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(Color(hex: calendar.backgroundHex))
+                    .frame(width: 10, height: 10)
+                    .frame(width: 24)
+                Text(calendar.name)
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if picked {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: MenuRow.height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MenuRowStyle())
+        .accessibilityLabel(calendar.name)
+        .accessibilityValue(picked ? "In quick bar" : "Not in quick bar")
+    }
+}
+
+/// The backup folder, daily backups, back up now and restore, on their own page.
+struct BackupPage: View {
+    var body: some View {
+        ScrollView {
+            BackupSection()
+                .padding(.vertical, 12)
+        }
+        .scrollIndicators(.hidden)
+        .background(Color.menuBackground.ignoresSafeArea())
+        .navigationTitle("Backup")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
     }
 }
 

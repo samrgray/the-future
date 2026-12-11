@@ -8,45 +8,34 @@ struct BackupSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                choosingFolder = true
-            } label: {
-                MenuRow(icon: "folder", title: backup.hasFolder ? "Change backup folder" : "Choose backup folder")
-            }
-            .buttonStyle(MenuRowStyle())
-
-            if backup.hasFolder {
-                HStack(spacing: 10) {
-                    Image(systemName: "calendar.badge.clock")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 24)
-                    Text("Back up every day")
-                        .font(.system(size: 15))
-                    Spacer(minLength: 0)
-                    Toggle("Back up every day", isOn: $backup.isEnabled)
-                        .labelsHidden()
-                        .tint(Color.accentColor)
-                        .scaleEffect(0.8, anchor: .trailing)
-                }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 36)
-                .accessibilityElement(children: .combine)
-
+            MenuCard {
                 Button {
-                    Task { await backup.backUpNow() }
+                    choosingFolder = true
                 } label: {
-                    MenuRow(icon: "icloud.and.arrow.up", title: "Back up now", busy: backup.isRunning)
+                    MenuRow(icon: "folder", title: backup.hasFolder ? "Change folder" : "Choose backup folder",
+                            detail: backup.folderName)
                 }
                 .buttonStyle(MenuRowStyle())
-                .disabled(backup.isRunning)
 
-                NavigationLink {
-                    RestoreView()
-                } label: {
-                    MenuRow(icon: "clock.arrow.circlepath", title: "Restore from a backup", chevron: true)
+                if backup.hasFolder {
+                    MenuCardDivider()
+                    MenuToggleRow(icon: "calendar.badge.clock", title: "Back up every day", isOn: $backup.isEnabled)
+                    MenuCardDivider()
+                    Button {
+                        Task { await backup.backUpNow() }
+                    } label: {
+                        MenuRow(icon: "icloud.and.arrow.up", title: "Back up now", busy: backup.isRunning)
+                    }
+                    .buttonStyle(MenuRowStyle())
+                    .disabled(backup.isRunning)
+                    MenuCardDivider()
+                    NavigationLink {
+                        RestoreView()
+                    } label: {
+                        MenuRow(icon: "clock.arrow.circlepath", title: "Restore from a backup", chevron: true)
+                    }
+                    .buttonStyle(MenuRowStyle())
                 }
-                .buttonStyle(MenuRowStyle())
             }
 
             status
@@ -65,9 +54,6 @@ struct BackupSection: View {
                 .foregroundStyle(.secondary)
         } else {
             VStack(alignment: .leading, spacing: 2) {
-                if let folder = backup.folderName {
-                    caption("Saving to \(folder).")
-                }
                 if let last = backup.lastBackup {
                     caption("Last backed up \(last.formatted(.relative(presentation: .named)))"
                             + (backup.lastSummary.map { ": \($0)." } ?? "."))
@@ -89,9 +75,8 @@ struct BackupSection: View {
         Text(text)
             .font(.caption)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.leading, 44)
-            .padding(.trailing, 16)
-            .padding(.top, 2)
+            .padding(.horizontal, 24)
+            .padding(.top, 4)
     }
 }
 
