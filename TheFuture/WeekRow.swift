@@ -122,6 +122,7 @@ struct WeekRow: View {
     @AppStorage(RowMetrics.eventFontKey) private var eventFont = RowMetrics.defaultEventFont
     @AppStorage(RowMetrics.shadeWeekendsKey) private var shadeWeekends = true
     @AppStorage(WeatherSettings.enabledKey) private var showWeatherSetting = true
+    @AppStorage(HolidaySettings.enabledKey) private var showHolidayArt = true
     private let cal = Calendar.current
 
     private var fontSize: CGFloat { CGFloat(eventFont) }
@@ -149,6 +150,18 @@ struct WeekRow: View {
                 .frame(height: gap + height, alignment: .top)
                 .weather(weather, colWidth: colWidth, height: height, tops: (0..<7).map { dropY($0) },
                          next: nextWeather, nextTops: (0..<7).map { gap + height + nextDropY($0) })
+
+                // Holiday art: over the cell's shade and weather, under the dates and events.
+                if showHolidayArt {
+                    ForEach(0..<7, id: \.self) { i in
+                        if let holiday = Holidays.holiday(on: day(i), calendar: cal) {
+                            HolidayArt(holiday: holiday)
+                                .frame(width: colWidth, height: height)
+                                .clipped()
+                                .offset(x: CGFloat(i) * colWidth, y: dropY(i))
+                        }
+                    }
+                }
 
                 // Tint the gap on both sides of the step, so the divide between months is clear:
                 // one block under the old month's last days, one above the new month. Only the

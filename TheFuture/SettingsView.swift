@@ -8,6 +8,7 @@ struct SettingsView: View {
     @EnvironmentObject private var backup: BackupManager
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(WeatherSettings.enabledKey) private var showWeather = true
+    @AppStorage(HolidaySettings.enabledKey) private var showHolidayArt = true
     var onClose: () -> Void = {}
     /// True while a calendar is being dragged, so the menu's own swipe stays out of it.
     @Binding var reordering: Bool
@@ -219,6 +220,8 @@ struct SettingsView: View {
                     MenuToggleRow(icon: "square.split.2x1", title: "Shade weekends", isOn: $shadeWeekends)
                     MenuCardDivider()
                     weatherRow
+                    MenuCardDivider()
+                    MenuToggleRow(icon: "sparkles", title: "Holiday art", isOn: $showHolidayArt)
                 }
                 if showWeather { weatherFooter }
 
