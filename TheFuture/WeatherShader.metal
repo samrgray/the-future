@@ -312,14 +312,15 @@ float3 scene(thread const Ctx &C, float2 p, float3 col, bool dark, float2 fragPx
 
   // a faint even ceiling on overcast days, behind the separate clouds
   float sheet=0.35*ss(0.45,1.0,cover)*ss(LOW*1.2+6.0,0.0,y)*ss(-6.0,0.0,y);
-  col=mix(col, dark ? float3(0.24,0.25,0.28)+wet*0.04 : float3(0.86,0.87,0.90)-wet*0.05, sheet);
+  col=mix(col, dark ? float3(0.15,0.155,0.175)+wet*0.03 : float3(0.86,0.87,0.90)-wet*0.05, sheet);
 
   // thin parts of a cloud glow when the sun is behind it (silver lining)
   float rim=(1.0-ct)*sun;
   if(dark){
-    float3 cc=mix(float3(0.30,0.31,0.35), float3(0.64,0.66,0.72), ct)+cl_l*0.3+wet*0.07;
+    // dimmer than before so clouds sit back in dark mode; rain and storm clouds stay a touch lighter and bluer
+    float3 cc=mix(float3(0.15,0.155,0.175), float3(0.36,0.37,0.41), ct)+cl_l*0.17+wet*float3(0.05,0.06,0.08);
     cc*=1.0-sun*0.3*ct;
-    cc+=float3(1.0,0.88,0.68)*rim*1.35;
+    cc+=float3(1.0,0.88,0.68)*rim*0.75;
     col=mix(col, cc, ca);
     col+=float3(0.8,0.85,1.0)*flash(C)*st*0.35*ca;
   } else {
