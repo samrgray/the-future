@@ -274,9 +274,11 @@ struct WeekRow: View {
         let isToday = cal.isDateInToday(date)
         let isSelected = i == selectedCol
         // Today: a red rounded rectangle behind the date. The day open in the pane: the same
-        // shape in black (light mode) or white (dark mode). Today stays red when it's open.
-        let badge: Color? = isToday ? .today : (isSelected ? .primary : nil)
-        let textColor: Color = isToday ? .white : (isSelected ? Color(uiColor: .systemBackground) : .primary)
+        // shape in black (light mode) or white (dark mode). Today open in the pane takes that
+        // black or white badge too, with its number in red.
+        let badge: Color? = isSelected ? .primary : (isToday ? .today : nil)
+        let textColor: Color = isSelected ? (isToday ? .today : Color(uiColor: .systemBackground))
+            : (isToday ? .white : .primary)
         return Text("\(number)")
             .font(.system(size: 12, weight: isToday || isSelected || number == 1 ? .semibold : .regular))
             .monospacedDigit()
