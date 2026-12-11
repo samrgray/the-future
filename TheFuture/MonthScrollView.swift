@@ -209,6 +209,7 @@ struct MonthScrollView: View {
                                     activeEventID: activeEventID,
                                     selectedDay: selectedDay,
                                     weather: showWeather ? weather.week(week, calendar: cal) : [],
+                                    nextWeather: showWeather ? weather.week(cal.date(byAdding: .day, value: 7, to: week) ?? week, calendar: cal) : [],
                                     onSelect: { show(.event($0), week: week) },
                                     onShowDay: { show(.day($0), week: week) },
                                     onHoldDay: { holdDay($0) },

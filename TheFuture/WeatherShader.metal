@@ -187,7 +187,10 @@ float silField(thread const Ctx &C, float2 uv, float seed){
 float vbias(thread const Ctx &C, float y, float2 uv, float seed){
   float b0=LOW*0.75+4.0*gn(float2(uv.x*0.6+seed*3.0,7.0));
   float k=mix(8.0,3.0,C.FLAT);   // flat bases end more abruptly
-  return ss(b0-k*0.3, b0+k, y)*0.6;
+  // Tops: low and rounded, poking a few points above the cell into the day above, at
+  // heights that vary along the row.
+  float t0=-6.0+3.0*gn(float2(uv.x*0.9+seed*5.0+11.0,3.0));
+  return ss(b0-k*0.3, b0+k, y)*0.6 + ss(t0+4.0, t0-3.0, y)*0.8;
 }
 // Inverse of the normal curve, close enough: the z-score below which a fraction p falls.
 float zq(float p){ p=clamp(p,0.01,0.99); return log(p/(1.0-p))/1.702; }
@@ -227,7 +230,7 @@ float3 cloudLayer(thread const Ctx &C, float2 p, float cover, float seed, float 
   return float3(a,t,l);
 }
 float3 cloudAt(thread const Ctx &C, float2 p, float cover){
-  if(p.y>LOW+22.0) return float3(0.0);
+  if(p.y>LOW+22.0 || p.y<-14.0) return float3(0.0);
   float th;
   float3 front=cloudLayer(C, p,cover,0.0,1.0,C.EDGED,th);
   if(C.LAYER<0.5) return front;
@@ -264,23 +267,10 @@ float windA(thread const Ctx &C, float2 p){
 
 
 
-[[ stitchable ]] half4 weatherScene(float2 position, SwiftUI::Layer layer, float t, float colW, float height,
-                                     float darkMode, float scale, device const float *data, int count) {
-  half4 under = layer.sample(position);
-  if (under.a < 0.01h || count < 7 * STRIDE) return under;   // the gap above a new month's days
-  Ctx C;
-  C.T = t; C.colW = colW; C.H = height; C.d = data;
-  C.EDGED = 0.25; C.FLAT = 0.0; C.LAYER = 0.0;   // "Gently lumpy" outlines
-  float wg = 0.0; for (int i = 0; i < 7; i++) wg = max(wg, data[i * STRIDE + 6]);
-  C.wg = wg;
-  bool dark = darkMode > 0.5;
-  int c = clamp(int(floor(position.x / colW)), 0, 6);
-  // A day without a forecast only shows the fade from a neighbor that has one.
-  if (!hasDay(C, c) && !hasDay(C, c - 1) && !hasDay(C, c + 1)) return under;
-  // Each day's cell can sit lower than the row's top (the first days of a new month).
-  float2 p = float2(position.x, position.y - data[c * STRIDE + 10]);
-  float2 fragPx = position * scale;
-  float3 col = float3(under.rgb);
+// Everything drawn for one week's days at p (p.y measured from the day cell's top). With
+// spill, this is the row below's weather reaching up into this row: only its cloud tops and
+// a little sunlight, which keeps the top of each day from ending in a hard edge.
+float3 scene(thread const Ctx &C, float2 p, float3 col, bool dark, float2 fragPx, bool spill) {
   float x=p.x, y=p.y;
   float sun=prof(C, 0,x), cl=prof(C, 1,x), rn=min(1.0,prof(C, 2,x)+prof(C, 4,x)), sn=prof(C, 3,x), st=prof(C, 4,x), fg=prof(C, 5,x);
   float wet=min(1.0,rn+sn);
@@ -300,15 +290,19 @@ float windA(thread const Ctx &C, float2 p){
   }
 
   // sunlight: warm glow along the top, shafts through gaps when partly cloudy
-  float glow=(exp(-y/16.0)*0.34+exp(-y/50.0)*0.085)*(1.0-occ*0.85);
-  float shafts=(1.0-occ)*exp(-y/45.0)*0.24*partly;
-  float shimmer=pow(0.5+0.5*sin(x*0.11+y*0.045+C.T*0.12),6.0)*exp(-y/40.0)*0.07;
+  // Below the cell's top the glow spreads down; above it (drawn by the row above) it reaches
+  // up only a few points, so the day's top edge isn't a hard line.
+  float up=exp(min(y,0.0)/4.0);
+  float yy=max(y,0.0);
+  float glow=(exp(-yy/16.0)*0.34+exp(-yy/50.0)*0.085)*(1.0-occ*0.85)*up;
+  float shafts=(1.0-occ)*exp(-yy/45.0)*0.24*partly*up;
+  float shimmer=pow(0.5+0.5*sin(x*0.11+y*0.045+C.T*0.12),6.0)*exp(-yy/40.0)*0.07*up;
   float light=(glow+shafts+shimmer)*sun;
   if(dark) col+=float3(1.0,0.70,0.32)*light;
-  else col*=1.0-float3(0.0,0.2,0.5)*((exp(-y/18.0)*0.38+exp(-y/50.0)*0.06)*(1.0-occ*0.85)+shafts*2.2+shimmer*4.0)*sun;   // rays stronger against a lighter glow
+  else col*=1.0-float3(0.0,0.2,0.5)*((exp(-yy/18.0)*0.38+exp(-yy/50.0)*0.06)*(1.0-occ*0.85)*up+shafts*2.2+shimmer*4.0)*sun;   // rays stronger against a lighter glow
 
   // a faint even ceiling on overcast days, behind the separate clouds
-  float sheet=0.35*ss(0.45,1.0,cover)*ss(LOW*1.2+6.0,0.0,y);
+  float sheet=0.35*ss(0.45,1.0,cover)*ss(LOW*1.2+6.0,0.0,y)*ss(-6.0,0.0,y);
   col=mix(col, dark ? float3(0.24,0.25,0.28)+wet*0.04 : float3(0.86,0.87,0.90)-wet*0.05, sheet);
 
   // thin parts of a cloud glow when the sun is behind it (silver lining)
@@ -327,6 +321,8 @@ float windA(thread const Ctx &C, float2 p){
     col=mix(col, cc, ca*0.92);
     col=mix(col, float3(1.0), flash(C)*st*0.5*ca);
   }
+
+  if (spill) return col;   // the row above only gets cloud tops and a little glow
 
   float fn=fg<0.01 ? 0.0 : fbm(float2(x*0.01-C.T*0.03,y*0.05));
   col=mix(col, dark ? float3(0.75,0.77,0.8) : float3(0.78,0.80,0.84), fg*(dark?0.16:0.3)*ss(0.35,0.8,fn));
@@ -389,6 +385,38 @@ float windA(thread const Ctx &C, float2 p){
   if(dark) col=mix(col, float3(1.0), clamp(sa.x,0.0,1.0)*0.9);
   else col=mix(col, float3(0.70,0.75,0.85), clamp(sa.x,0.0,1.0)*0.85);   // pale slate flakes on white
 
+  return col;
+}
+
+[[ stitchable ]] half4 weatherScene(float2 position, SwiftUI::Layer layer, float t, float colW, float height,
+                                     float darkMode, float scale, device const float *data, int count) {
+  half4 under = layer.sample(position);
+  if (under.a < 0.01h || count < 7 * STRIDE) return under;   // the gap above a new month's days
+  Ctx C;
+  C.T = t; C.colW = colW; C.H = height; C.d = data;
+  C.EDGED = 0.25; C.FLAT = 0.0; C.LAYER = 0.0;   // "Gently lumpy" outlines
+  float wg = 0.0; for (int i = 0; i < 7; i++) wg = max(wg, data[i * STRIDE + 6]);
+  C.wg = wg;
+  bool dark = darkMode > 0.5;
+  int c = clamp(int(floor(position.x / colW)), 0, 6);
+  // Each day's cell can sit lower than the row's top (the first days of a new month).
+  float2 p = float2(position.x, position.y - data[c * STRIDE + 10]);
+  float2 fragPx = position * scale;
+  float3 col = float3(under.rgb);
+  // A day without a forecast only shows the fade from a neighbor that has one.
+  if (hasDay(C, c) || hasDay(C, c - 1) || hasDay(C, c + 1))
+    col = scene(C, p, col, dark, fragPx, false);
+
+  // The next week's cloud tops and glow, reaching up into the bottom of this week's days.
+  if (count >= 14 * STRIDE) {
+    Ctx N = C;
+    N.d = data + 7 * STRIDE;
+    float nwg = 0.0; for (int i = 0; i < 7; i++) nwg = max(nwg, N.d[i * STRIDE + 6]);
+    N.wg = nwg;
+    float2 pn = float2(position.x, position.y - N.d[c * STRIDE + 10]);
+    if (pn.y > -16.0 && (hasDay(N, c) || hasDay(N, c - 1) || hasDay(N, c + 1)))
+      col = scene(N, pn, col, dark, fragPx, true);
+  }
   col+=(h21(fragPx+float2(gmod(floor(C.T*30.0),64.0)*17.0,0.0))-0.5)/255.0*1.5;
   return half4(half3(clamp(col,0.0,1.0)), 1.0h) * under.a;
 }

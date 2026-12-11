@@ -13,6 +13,10 @@ struct WeatherEffect: ViewModifier {
     let height: CGFloat
     /// How far each column's cell sits below the row's top (the new month's days drop).
     let tops: [CGFloat]
+    /// The week below, whose cloud tops and glow reach up into the bottom of these days.
+    var nextDays: [DayWeather?] = []
+    /// Where the week below's cells start, measured from this row's top.
+    var nextTops: [CGFloat] = []
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var displayScale
@@ -23,7 +27,7 @@ struct WeatherEffect: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if days.isEmpty || days.allSatisfy({ $0 == nil }) {
+        if (days + nextDays).allSatisfy({ $0 == nil }) {
             content
         } else {
             let data = packed
@@ -44,16 +48,21 @@ struct WeatherEffect: ViewModifier {
         }
     }
 
-    /// Twelve numbers per day, in the order the shader reads them.
+    /// Twelve numbers per day, in the order the shader reads them: this week, then the next.
     private var packed: [Float] {
+        Self.pack(days, tops) + Self.pack(nextDays, nextTops)
+    }
+
+    private static func pack(_ days: [DayWeather?], _ tops: [CGFloat]) -> [Float] {
         (0..<7).flatMap { i -> [Float] in
             let top = Float(i < tops.count ? tops[i] : 0)
             guard i < days.count, let d = days[i] else {
                 return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, top, 0]
             }
-            // About 1pt of snow per cm (up to a quarter of the cell), 1pt of water per 3mm (up to 10pt).
-            let snowPt = min(Double(height) * 0.28, d.snowCm * 1.1)
-            let waterPt = min(10, d.rainMm * 0.35)
+            // Snow drifts and rain pools are off for now (Sam is trying the scene without them);
+            // the shader still draws them from these two depths if they're set.
+            let snowPt = 0.0
+            let waterPt = 0.0
             return [d.sun, d.cloud, d.rain, d.snow, d.storm, d.fog, d.wind, 0, snowPt, waterPt].map { Float($0) }
                 + [top, 1]
         }
@@ -61,7 +70,8 @@ struct WeatherEffect: ViewModifier {
 }
 
 extension View {
-    func weather(_ days: [DayWeather?], colWidth: CGFloat, height: CGFloat, tops: [CGFloat]) -> some View {
-        modifier(WeatherEffect(days: days, colWidth: colWidth, height: height, tops: tops))
+    func weather(_ days: [DayWeather?], colWidth: CGFloat, height: CGFloat, tops: [CGFloat],
+                 next: [DayWeather?] = [], nextTops: [CGFloat] = []) -> some View {
+        modifier(WeatherEffect(days: days, colWidth: colWidth, height: height, tops: tops, nextDays: next, nextTops: nextTops))
     }
 }

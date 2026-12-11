@@ -111,6 +111,8 @@ struct WeekRow: View {
     var selectedDay: Date? = nil
     /// Daylight weather per column, drawn faintly behind the events. Empty for no forecast.
     var weather: [DayWeather?] = []
+    /// The week below's weather, whose cloud tops and glow reach up into these days.
+    var nextWeather: [DayWeather?] = []
     let onSelect: (CalendarEvent) -> Void
     let onShowDay: (Date) -> Void
     /// A half-second hold anywhere in a day's column, events included.
@@ -119,6 +121,7 @@ struct WeekRow: View {
 
     @AppStorage(RowMetrics.eventFontKey) private var eventFont = RowMetrics.defaultEventFont
     @AppStorage(RowMetrics.shadeWeekendsKey) private var shadeWeekends = true
+    @AppStorage(WeatherSettings.enabledKey) private var showWeatherSetting = true
     private let cal = Calendar.current
 
     private var fontSize: CGFloat { CGFloat(eventFont) }
@@ -144,7 +147,8 @@ struct WeekRow: View {
                     }
                 }
                 .frame(height: gap + height, alignment: .top)
-                .weather(weather, colWidth: colWidth, height: height, tops: (0..<7).map { dropY($0) })
+                .weather(weather, colWidth: colWidth, height: height, tops: (0..<7).map { dropY($0) },
+                         next: nextWeather, nextTops: (0..<7).map { gap + height + nextDropY($0) })
 
                 // Tint the gap on both sides of the step, so the divide between months is clear:
                 // one block under the old month's last days, one above the new month. Only the
@@ -181,6 +185,8 @@ struct WeekRow: View {
                 // Horizontal lines only, along the top of each week. In a week holding a 1st,
                 // the old month's days and the new month's days each get their own top edge,
                 // and the old month's last days are closed off above the blank space.
+                // Hidden while weather is on, so the scenes can run from one week into the next.
+                if !showWeatherSetting {
                 Path { p in
                     let c = firstOfMonthCol ?? 0
                     let stepX = (CGFloat(c) * colWidth).rounded()
@@ -195,6 +201,7 @@ struct WeekRow: View {
                 }
                 .stroke(Color.gridLine, lineWidth: 0.5)
                 .allowsHitTesting(false)
+                }
 
                 if let col = firstOfMonthCol {
                     // Sized so the three letters nearly fill the day's width.
@@ -262,6 +269,15 @@ struct WeekRow: View {
 
     private var topGap: CGFloat {
         firstOfMonthCol == nil ? 0 : monthGap
+    }
+
+    /// The same for the week below: where its days sit below its own top.
+    private func nextDropY(_ col: Int) -> CGFloat {
+        let first = (0..<7).first { i in
+            cal.component(.day, from: cal.date(byAdding: .day, value: 7 + i, to: weekStart) ?? weekStart) == 1
+        }
+        guard let first, col >= first else { return 0 }
+        return monthGap
     }
 
     /// How far a day's cell sits below the row's top: the new month's days drop by the gap.
