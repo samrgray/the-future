@@ -726,11 +726,12 @@ private struct HolidayScene {
         }
     }
 
-    /// Christmas Eve: Santa's red velvet sack of presents (a Blender render), sitting at the
+    /// Christmas Eve: Santa's bright red sack with white fur trim and a long gold cord (a
+    /// Blender render), sitting at the
     /// bottom right and settling a little, as if just set down.
     private func christmasEve() {
         let sw = min(w * 0.5, 28)
-        let sh = sw / 0.9038
+        let sh = sw / 0.9821
         let settle = 1 + 0.012 * sin(t * 1.3)
         var c = ctx
         c.translateBy(x: w - sw / 2 - 3, y: h - 2)
