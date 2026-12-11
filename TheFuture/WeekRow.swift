@@ -146,17 +146,19 @@ struct WeekRow: View {
                 .frame(height: gap + height, alignment: .top)
 
                 // Tint the gap on both sides of the step, so the divide between months is clear:
-                // one rounded block under the old month's last days, one above the new month.
+                // one block under the old month's last days, one above the new month. Only the
+                // corners at the step are rounded; the ends at the screen's edges stay square.
                 if let c = firstOfMonthCol {
                     let stepX = (CGFloat(c) * colWidth).rounded()
+                    let r: CGFloat = c > 0 ? 5 : 0
                     if c > 0 {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        UnevenRoundedRectangle(bottomTrailingRadius: r, topTrailingRadius: r, style: .continuous)
                             .fill(Color.monthGap)
                             .frame(width: stepX, height: gap)
                             .offset(y: height)
                             .allowsHitTesting(false)
                     }
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, style: .continuous)
                         .fill(Color.monthGap)
                         .frame(width: geo.size.width - stepX, height: gap)
                         .offset(x: stepX)
@@ -194,7 +196,7 @@ struct WeekRow: View {
                         .minimumScaleFactor(0.5)
                         // Left-aligned with the day numbers below.
                         .frame(width: colWidth - 6, height: gap, alignment: .leading)
-                        .offset(x: CGFloat(col) * colWidth + 4)
+                        .offset(x: CGFloat(col) * colWidth + 7)
                         .allowsHitTesting(false)
                 }
 
@@ -346,8 +348,11 @@ struct WeekRow: View {
                     .padding(.horizontal, 4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .background(
+                        // Opaque: the tint laid over a solid base, so weather and the cell
+                        // shade don't show through.
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(bg.opacity(event.selfDeclined ? 0.1 : 0.22))
+                            .background(Color.weekdayBackground, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
                     )
             } else {
                 // Timed events: no bar, just the title in the calendar's color.

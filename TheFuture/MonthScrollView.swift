@@ -389,22 +389,15 @@ struct MonthScrollView: View {
                             store.hiddenCalendarIDs.remove(calendar.id)
                         }
                     } label: {
-                        HStack(spacing: 6) {
-                            CalendarCheckbox(
-                                checked: shown,
-                                color: Color(hex: calendar.backgroundHex),
-                                checkColor: Color(hex: calendar.foregroundHex)
-                            )
-                            .scaleEffect(0.85)
-                            Text(calendar.name)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(shown ? Color.primary : Color.secondary)
-                                .lineLimit(1)
-                        }
-                        .padding(.leading, 6)
-                        .padding(.trailing, 10)
-                        .frame(height: 30)
-                        .background(Color.menuBackground, in: Capsule())
+                        // A filled pill in the calendar's color when shown, a pale tint of it when hidden.
+                        let color = Color(hex: calendar.backgroundHex)
+                        Text(calendar.name)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(shown ? Color(hex: calendar.foregroundHex) : color)
+                            .lineLimit(1)
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .background(shown ? color : color.opacity(0.18), in: Capsule())
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -681,7 +674,8 @@ struct MonthScrollView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.top, 4)
+            // Tucked a little into the status bar's space, still clear of the clock and island.
+            .padding(.top, -6)
             .padding(.bottom, 2)
             .accessibilityAddTraits(.isHeader)
     }
@@ -772,7 +766,8 @@ struct WeekdayHeader: View {
 
         HStack(spacing: 0) {
             ForEach(ordered.indices, id: \.self) { i in
-                Text(ordered[i])
+                // Just the first letter: S M T W T F S.
+                Text(String(ordered[i].prefix(1)))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(Color.dimmedText)
                     .frame(maxWidth: .infinity)
