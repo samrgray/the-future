@@ -45,8 +45,9 @@ struct HolidayArt: View {
     private func strength(dark: Bool) -> Double {
         switch holiday {
         // Rendered in 3D and lit by shaders: shown at full strength.
-        case .christmas, .hanukkah, .christmasEve, .halloween, .lunarNewYear, .valentines: return 1
-        case .mlkDay, .easter, .mothersDay, .memorialDay, .thanksgiving, .fathersDay: return dark ? 0.7 : 0.62
+        case .christmas, .hanukkah, .christmasEve, .halloween, .lunarNewYear, .valentines,
+             .stPatricks, .mothersDay, .memorialDay, .fathersDay, .independenceDay, .laborDay, .thanksgiving: return 1
+        case .mlkDay, .easter: return dark ? 0.7 : 0.62
         default: return dark ? 0.62 : 0.5
         }
     }
@@ -68,16 +69,16 @@ private struct HolidayScene {
         case .lunarNewYear: lanterns()
         case .valentines: hearts()
         case .presidentsDay: twinklingStars()
-        case .stPatricks: shamrocks()
+        case .stPatricks: shamrockSprites()
         case .easter: bunny()
-        case .mothersDay: tulips()
-        case .fathersDay: fishing()
-        case .memorialDay: poppies()
+        case .mothersDay: flowerSprites([("HolidayTulipPink", 0.6, 0.26), ("HolidayTulipYellow", 0.74, 0.31), ("HolidayTulipRed", 0.88, 0.24)], aspect: 0.4)
+        case .fathersDay: greetingCard()
+        case .memorialDay: flowerSprites([("HolidayPoppy", 0.6, 0.24), ("HolidayPoppy", 0.75, 0.29), ("HolidayPoppy", 0.9, 0.22)], aspect: 0.65)
         case .juneteenth: fireworks([red, gold, green], bursts: 3)
-        case .independenceDay: fireworks([red, silver, blue], bursts: 4)
-        case .laborDay: bunting()
+        case .independenceDay: glowFireworks()
+        case .laborDay: toolbox()
         case .halloween: halloween()
-        case .thanksgiving: leaves()
+        case .thanksgiving: leafSprites()
         case .hanukkah(let night): menorah(night: night)
         case .christmasEve: christmasEve()
         case .christmas: christmas()
@@ -743,6 +744,111 @@ private struct HolidayScene {
     /// edge, across the top and down the right edge, pointing every which way and poking past
     /// the cell's sides. A shader gives each a colored glow and a hot pinpoint that breathe,
     /// with now and then a sparkle.
+    // MARK: Blender renders (round 7)
+
+    /// St. Patrick's Day: three rendered shamrocks drifting down, turning slowly.
+    private func shamrockSprites() {
+        let image = ctx.resolve(Image("HolidayShamrock"))
+        drift(count: 3, up: false, period: 8, salt: 51) { x, y, s, sway, life, seed in
+            let size = 9 + 4 * s
+            var c = ctx
+            c.opacity = fade(life, 0.15)
+            c.translateBy(x: x + sway * 6, y: y)
+            c.rotate(by: .radians(sway * 0.7 + rnd(seed, 9) * 6))
+            let hh = size / 0.9651
+            c.draw(image, in: CGRect(x: -size / 2, y: -hh / 2, width: size, height: hh))
+        }
+    }
+
+    /// Thanksgiving: rendered maple leaves tumbling down, flipping as they turn.
+    private func leafSprites() {
+        let images = ["HolidayLeafOrange", "HolidayLeafRed", "HolidayLeafGold"].map { ctx.resolve(Image($0)) }
+        drift(count: 5, up: false, period: 8, salt: 91) { x, y, s, sway, life, seed in
+            let size = 9 + 5 * s
+            var c = ctx
+            c.opacity = fade(life, 0.12)
+            c.translateBy(x: x + sway * 8, y: y)
+            c.rotate(by: .radians(sway * 0.9 + rnd(seed, 7) * 6 + t * 0.4 * (seed % 2 == 0 ? 1 : -1)))
+            c.scaleBy(x: 0.25 + 0.75 * abs(cos(t * (1.2 + rnd(seed, 8)) + Double(seed))), y: 1)
+            let hh = size / 1.0934
+            c.draw(images[seed % 3], in: CGRect(x: -size / 2, y: -hh / 2, width: size, height: hh))
+        }
+    }
+
+    /// Mother's Day tulips and Memorial Day poppies: a small group of rendered flowers at
+    /// the bottom right, swaying gently. Each entry is (image, x as a share of the width,
+    /// height as a share of the cell's height).
+    private func flowerSprites(_ list: [(String, Double, Double)], aspect: Double) {
+        for (i, item) in list.enumerated() {
+            let image = ctx.resolve(Image(item.0))
+            let hh = min(h * item.2, item.2 * 90)
+            let ww = hh * aspect
+            var c = ctx
+            c.translateBy(x: w * item.1, y: h)
+            c.rotate(by: .radians(sin(t + Double(i) * 1.4) * 0.07))
+            if i == 1 { c.scaleBy(x: -1, y: 1) }
+            c.draw(image, in: CGRect(x: -ww / 2, y: -hh, width: ww, height: hh))
+        }
+    }
+
+    /// Father's Day: a small dark blue greeting card with a red heart, standing open at the
+    /// bottom left and breathing open and shut a touch.
+    private func greetingCard() {
+        let image = ctx.resolve(Image("HolidayCard"))
+        let ch = min(h * 0.3, 21)
+        let cw = ch * 0.6
+        var c = ctx
+        c.translateBy(x: 4, y: h - 2)
+        c.scaleBy(x: 1 + 0.03 * sin(t * 1.1), y: 1)
+        c.draw(image, in: CGRect(x: 0, y: -ch, width: cw, height: ch))
+    }
+
+    /// Labor Day: an open red toolbox, turned at an angle, with tools sticking out.
+    private func toolbox() {
+        let image = ctx.resolve(Image("HolidayToolbox"))
+        let bw = min(w * 0.55, 32)
+        let bh = bw / 1.0
+        ctx.draw(image, in: CGRect(x: w - bw - 3, y: h - bh - 2, width: bw, height: bh))
+    }
+
+    /// July 4: rockets rise, burst into rings of glowing points that spread, droop and
+    /// fade, in red, white and blue. Each point is lit by the glow shader.
+    private func glowFireworks() {
+        let palette = [rgb(1, 0.2, 0.2), rgb(1, 1, 1), rgb(0.3, 0.5, 1)]
+        let period = 3.6
+        let reach = min(w, h) * 0.34
+        let darkFlag = Float(dark ? 1 : 0)
+        func glow(_ x: Double, _ y: Double, _ r: Double, _ bright: Double, _ color: Color) {
+            let shader = ShaderLibrary.holidayGlow(.float2(x, y), .float(r), .float(bright), .color(color), .float(darkFlag))
+            ctx.fill(Path(CGRect(x: x - r * 2.2, y: y - r * 2.2, width: r * 4.4, height: r * 4.4)), with: .shader(shader))
+        }
+        for k in 0..<4 {
+            let local = t / period + Double(k) / 4 + 0.13 * Double(k)
+            let pass = Int(floor(local))
+            let p = local - floor(local)
+            let seed = pass * 7 + k * 101
+            let cx = w * (0.2 + 0.6 * rnd(seed, 1))
+            let cy = h * (0.3 + 0.35 * rnd(seed, 2))
+            let color = palette[Int(rnd(seed, 3) * 3) % 3]
+            if p < 0.2 {
+                let q = p / 0.2
+                glow(cx, h + 2 - (h + 2 - cy) * (1 - (1 - q) * (1 - q)), 1.6, 0.8, color)
+            } else if p < 0.92 {
+                let q = (p - 0.2) / 0.72
+                let spread = 1 - pow(1 - q, 3)
+                let alpha = pow(1 - q, 1.5)
+                let rad = reach * (0.75 + 0.35 * rnd(seed, 4))
+                let droop = rad * 0.4 * q * q
+                let turn = rnd(seed, 5) * 6
+                for i in 0..<12 {
+                    let a = Double(i) / 12 * .pi * 2 + turn
+                    let d = rad * spread * (0.85 + 0.3 * rnd(seed * 31 + i, 6))
+                    glow(cx + cos(a) * d, cy + sin(a) * d + droop, 1.3 + 0.6 * alpha, alpha, color)
+                }
+            }
+        }
+    }
+
     private func christmas() {
         let inset = 3.0
         let left = h - inset
