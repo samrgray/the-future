@@ -794,7 +794,7 @@ private struct HolidayScene {
     private func greetingCard() {
         let image = ctx.resolve(Image("HolidayCard"))
         let ch = min(h * 0.3, 21)
-        let cw = ch * 0.6
+        let cw = ch * 0.6667
         var c = ctx
         c.translateBy(x: 4, y: h - 2)
         c.scaleBy(x: 1 + 0.03 * sin(t * 1.1), y: 1)
