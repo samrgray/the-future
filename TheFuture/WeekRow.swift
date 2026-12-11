@@ -157,8 +157,9 @@ struct WeekRow: View {
                     ForEach(0..<7, id: \.self) { i in
                         if let holiday = Holidays.holidays(on: day(i), calendar: cal).first(where: { !hidden.contains($0.key) }) {
                             HolidayArt(holiday: holiday)
+                                // Not clipped here: the art's canvas stops at the cell, except
+                                // where it's meant to reach past it (Christmas lights).
                                 .frame(width: colWidth, height: height)
-                                .clipped()
                                 .offset(x: CGFloat(i) * colWidth, y: dropY(i))
                         }
                     }

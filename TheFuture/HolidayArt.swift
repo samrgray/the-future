@@ -22,21 +22,31 @@ struct HolidayArt: View {
                 // pieces don't build up into darker spots.
                 context.opacity = strength(dark: dark)
                 context.drawLayer { layer in
-                    let scene = HolidayScene(ctx: layer, w: Double(size.width), h: Double(size.height), t: t, dark: dark)
+                    layer.translateBy(x: overhang, y: overhang)
+                    let scene = HolidayScene(ctx: layer, w: Double(size.width - overhang * 2),
+                                             h: Double(size.height - overhang * 2), t: t, dark: dark)
                     scene.draw(holiday)
                 }
             }
+            // Room past the cell's edges, for art that pokes out of it.
+            .padding(-overhang)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// Christmas lights may stick out past the cell's sides; everything else stays inside.
+    private var overhang: CGFloat {
+        holiday == .christmas ? 8 : 0
     }
 
     /// How strongly the scene shows. Christmas lights are meant to shine, and the small
     /// menorah needs a bit more to read; everything else stays faint.
     private func strength(dark: Bool) -> Double {
         switch holiday {
-        case .christmas: return 1
+        case .christmas: return dark ? 0.9 : 0.85
         case .hanukkah: return dark ? 0.85 : 0.75
+        case .mlkDay, .easter, .mothersDay, .memorialDay, .thanksgiving, .fathersDay: return dark ? 0.7 : 0.62
         default: return dark ? 0.62 : 0.5
         }
     }
@@ -59,8 +69,9 @@ private struct HolidayScene {
         case .valentines: hearts()
         case .presidentsDay: twinklingStars()
         case .stPatricks: shamrocks()
-        case .easter: eggs()
+        case .easter: bunny()
         case .mothersDay: tulips()
+        case .fathersDay: fishing()
         case .memorialDay: poppies()
         case .juneteenth: fireworks([red, gold, green], bursts: 3)
         case .independenceDay: fireworks([red, silver, blue], bursts: 4)
@@ -102,6 +113,8 @@ private struct HolidayScene {
     }
 
     private func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x, y: y) }
+
+    private func svg(_ d: String) -> Path { SVGPath.path(d) }
 
     private func dot(_ x: Double, _ y: Double, r: Double, _ color: Color, alpha: Double = 1) {
         var c = ctx
@@ -225,27 +238,49 @@ private struct HolidayScene {
         }
     }
 
-    /// Martin Luther King Jr. Day: doves gliding slowly across, wings rising and falling.
+    /// Martin Luther King Jr. Day: one dove at a time flying slowly across, flapping, with
+    /// now and then a glide.
     private func doves() {
-        let color = dark ? rgb(0.95, 0.96, 1.0) : rgb(0.42, 0.52, 0.7)
-        for i in 0..<3 {
-            let period = 9.0 + 3 * rnd(i, 21)
-            let local = t / period + rnd(i, 22)
-            let p = local - floor(local)
-            let pass = Int(floor(local))
-            let span = 7.0 + 3 * rnd(i, 23)
-            let x = -span + (w + span * 2) * p
-            let y = h * (0.4 + 0.4 * rnd(pass * 5 + i, 24)) + sin(t * 1.3 + Double(i)) * 3
-            let flap = 0.45 + 0.55 * sin(t * 5 + Double(i) * 2)
-            var path = Path()
-            path.move(to: pt(x - span, y))
-            path.addQuadCurve(to: pt(x, y + 1), control: pt(x - span * 0.45, y - span * flap))
-            path.addQuadCurve(to: pt(x + span, y), control: pt(x + span * 0.45, y - span * flap))
-            var c = ctx
-            c.opacity = fade(p, 0.12)
-            c.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
-        }
+        let period = 12.0
+        let local = t / period
+        let pass = Int(floor(local))
+        // It crosses in the first three quarters of each pass, then the sky stays empty a while.
+        let p = (local - floor(local)) / 0.75
+        guard p < 1 else { return }
+        let k = min(w * 0.55, 30) / 84
+        let leftward = rnd(pass, 201) < 0.5
+        let span = 84 * k
+        let x = leftward ? w + span / 2 - (w + span) * p : -span / 2 + (w + span) * p
+        let y = h * (0.32 + 0.3 * rnd(pass, 202)) + sin(t * 1.4) * 2
+        let glide = 0.5 + 0.5 * sin(t * 0.7)
+        let beat = sin(t * 7.5)
+        // Wing from fully up (1) to down (-0.5); held about level while gliding.
+        let held = min(1, max(0, (glide - 0.75) / 0.15))
+        let flap = (0.25 + 0.75 * beat) * (1 - held) + 0.45 * held
+        let body = dark ? rgb(0.86, 0.89, 0.95) : rgb(0.6, 0.67, 0.8)
+        let nearWing = dark ? rgb(0.97, 0.98, 1.0) : rgb(0.72, 0.78, 0.88)
+        let farWing = dark ? rgb(0.64, 0.7, 0.8) : rgb(0.45, 0.53, 0.68)
+        var c = ctx
+        c.opacity = min(1, p / 0.06, (1 - p) / 0.06)
+        c.translateBy(x: x, y: y - beat * 1.2)
+        c.scaleBy(x: leftward ? -k : k, y: k)
+        c.translateBy(x: -48, y: -26)
+        let wing = svg(Self.doveWing)
+        var far = c
+        far.translateBy(x: 52, y: 24)
+        far.scaleBy(x: 0.8, y: 0.75 * flap)
+        far.fill(wing, with: .color(farWing))
+        c.fill(svg(Self.doveBody), with: .color(body))
+        c.fill(Path(ellipseIn: CGRect(x: 74.9, y: 17.4, width: 2.2, height: 2.2)), with: .color(rgb(0.2, 0.2, 0.27)))
+        var near = c
+        near.translateBy(x: 54, y: 25)
+        near.scaleBy(x: 1, y: flap)
+        near.fill(wing, with: .color(nearWing))
     }
+
+    /// A dove facing right, about 84 wide; the wing turns about its shoulder at the origin.
+    private static let doveBody = "M88 22 L83 21 C82 15 75 13 70 17 C66 21 60 21 52 22 C40 23 30 25 24 27 L8 24 C4 27 4 33 8 35 L26 34 C34 41 46 42 58 40 C68 38 74 32 77 28 C80 25 84 24 88 22 Z"
+    private static let doveWing = "M0 0 C2 -12 -8 -29 -26 -41 L-24 -35 L-31 -37 L-25 -30 L-31 -30 L-24 -24 L-29 -22 L-20 -17 C-14 -11 -8 -4 -4 3 Z"
 
     /// Lunar New Year: two red lanterns hanging from the top, swaying and glowing.
     private func lanterns() {
@@ -294,7 +329,7 @@ private struct HolidayScene {
     /// Valentine's Day: hearts rising and swaying, beating faintly.
     private func hearts() {
         let palette = [red, dark ? rgb(1.0, 0.55, 0.72) : rgb(0.93, 0.36, 0.56)]
-        drift(count: 7, up: true, period: 7, salt: 31) { x, y, s, sway, life, seed in
+        drift(count: 3, up: true, period: 7, salt: 31) { x, y, s, sway, life, seed in
             let beat = 1 + 0.08 * max(0, sin(t * 6 + Double(seed)))
             symbol("heart.fill", palette[seed % 2], x: x + sway * 5, y: y,
                    size: (6 + 5 * s) * beat, angle: sway * 12, alpha: fade(life))
@@ -317,7 +352,7 @@ private struct HolidayScene {
     /// St. Patrick's Day: shamrocks drifting down, turning slowly.
     private func shamrocks() {
         let palette = [green, dark ? rgb(0.6, 0.9, 0.45) : rgb(0.3, 0.68, 0.2)]
-        drift(count: 6, up: false, period: 8, salt: 51) { x, y, s, sway, life, seed in
+        drift(count: 3, up: false, period: 8, salt: 51) { x, y, s, sway, life, seed in
             let size = 4 + 3 * s
             var c = ctx
             c.opacity = fade(life)
@@ -338,74 +373,122 @@ private struct HolidayScene {
         }
     }
 
-    /// Easter: pastel eggs along the bottom, rocking gently.
-    private func eggs() {
-        let pastels = dark
-            ? [rgb(1.0, 0.7, 0.8), rgb(0.62, 0.8, 1.0), rgb(1.0, 0.9, 0.55), rgb(0.66, 0.92, 0.7)]
-            : [rgb(0.98, 0.6, 0.72), rgb(0.5, 0.7, 0.97), rgb(0.98, 0.8, 0.3), rgb(0.5, 0.82, 0.58)]
-        let ew = min(w * 0.24, h * 0.3)
-        let eh = ew * 1.3
-        let xs = [0.24, 0.52, 0.79]
-        for (i, fx) in xs.enumerated() {
-            var c = ctx
-            c.translateBy(x: w * fx, y: h - 2)
-            // A rock now and then, not all the time.
-            let rock = sin(t * 2.4 + Double(i) * 1.3) * pow(max(0, sin(t * 0.5 + Double(i) * 2.1)), 3)
-            c.rotate(by: .degrees(rock * 12))
-            let shell = Path(ellipseIn: CGRect(x: -ew / 2, y: -eh, width: ew, height: eh))
-            c.fill(shell, with: .color(pastels[i % pastels.count]))
-            var band = c
-            band.clip(to: shell)
-            let stripe = pastels[(i + 2) % pastels.count]
-            band.fill(Path(CGRect(x: -ew, y: -eh * 0.56, width: ew * 2, height: eh * 0.14)), with: .color(stripe))
-            var zig = Path()
-            let zy = -eh * 0.3
-            zig.move(to: pt(-ew / 2, zy))
-            for k in 0...6 {
-                let zx = -ew / 2 + ew * Double(k) / 6
-                zig.addLine(to: pt(zx, k % 2 == 0 ? zy : zy - eh * 0.08))
-            }
-            band.stroke(zig, with: .color(Color.white.opacity(dark ? 0.7 : 0.9)), lineWidth: 0.9)
-        }
+    /// Easter: a rabbit sitting near the bottom, twitching its ears and nose, and now and
+    /// then hopping a little way along, turning to face where it's going.
+    private func bunny() {
+        let k = min(h * 0.5, w * 0.62, 34) / 86
+        // Every few seconds it may hop to a new spot in the left two thirds of the cell.
+        let step = 5.5
+        let n = Int(floor(t / step))
+        let q = t / step - floor(t / step)
+        func spot(_ i: Int) -> Double { w * 0.08 + (w * 0.6 - 80 * k) * rnd(i, 211) }
+        let from = spot(n - 1), to = spot(n)
+        let hopT = min(1, q / 0.12)
+        let eased = hopT * hopT * (3 - 2 * hopT)
+        let x = from + (to - from) * eased
+        let lift = sin(hopT * .pi) * 7 * k * (abs(to - from) > 1 ? 1 : 0)
+        let facingLeft = to < from - 0.5 ? true : (to > from + 0.5 ? false : rnd(n, 212) < 0.3)
+        // Small twitches between hops.
+        let earTwitch = pow(max(0, sin(t * 1.7 + 1)), 12) * 9
+        let nose = sin(t * 14) * (sin(t * 0.9) > 0.3 ? 0.5 : 0)
+        let breathe = 1 + 0.012 * sin(t * 3)
+
+        let top = dark ? rgb(0.82, 0.72, 0.62) : rgb(0.71, 0.6, 0.51)
+        let bottom = dark ? rgb(0.64, 0.53, 0.43) : rgb(0.54, 0.44, 0.35)
+        let farEar = dark ? rgb(0.68, 0.57, 0.47) : rgb(0.61, 0.51, 0.41)
+        let nearEar = dark ? rgb(0.74, 0.63, 0.53) : rgb(0.65, 0.55, 0.45)
+        var c = ctx
+        c.translateBy(x: x + 40 * k, y: h - 2 - lift)
+        c.scaleBy(x: facingLeft ? -k : k, y: k * breathe)
+        c.translateBy(x: -44, y: -80)
+        var ear = c
+        ear.translateBy(x: 60, y: 22)
+        ear.rotate(by: .degrees(-earTwitch * 0.5))
+        ear.translateBy(x: -60, y: -22)
+        ear.fill(svg(Self.bunnyFarEar), with: .color(farEar))
+        c.fill(svg(Self.bunnyBody), with: .linearGradient(Gradient(colors: [top, bottom]),
+                                                            startPoint: pt(0, 20), endPoint: pt(0, 80)))
+        var haunch = c
+        haunch.opacity = 0.5
+        haunch.fill(Path(ellipseIn: CGRect(x: 12, y: 47, width: 36, height: 30)), with: .color(top))
+        c.fill(Path(ellipseIn: CGRect(x: 3, y: 54, width: 12, height: 12)), with: .color(rgb(0.95, 0.93, 0.9)))
+        c.fill(svg(Self.bunnyFoot), with: .color(bottom))
+        var near = c
+        near.translateBy(x: 65, y: 23)
+        near.rotate(by: .degrees(earTwitch))
+        near.translateBy(x: -65, y: -23)
+        near.fill(svg(Self.bunnyNearEar), with: .color(nearEar))
+        near.fill(svg(Self.bunnyInnerEar), with: .color(rgb(0.89, 0.71, 0.68)))
+        c.fill(Path(ellipseIn: CGRect(x: 70, y: 28, width: 4, height: 4)), with: .color(rgb(0.16, 0.11, 0.08)))
+        c.fill(Path(ellipseIn: CGRect(x: 72, y: 28.8, width: 1.2, height: 1.2)), with: .color(.white))
+        c.fill(Path(ellipseIn: CGRect(x: 80.3, y: 33.8 + nose, width: 2.4, height: 2.4)), with: .color(rgb(0.83, 0.56, 0.54)))
     }
 
-    /// Mother's Day: a few tulips swaying from the bottom.
+    /// A rabbit sitting, facing right, about 80 wide and 86 tall, its feet on y = 80.
+    private static let bunnyBody = "M20 78 C8 78 4 66 8 56 C12 44 24 38 36 38 C42 38 48 34 52 30 C54 24 60 20 68 21 C76 22 82 28 82 34 C82 38 79 40 76 41 C72 44 68 46 64 48 C66 56 66 66 62 72 L66 76 C68 78 66 80 62 80 L24 80 C22 80 21 79 20 78 Z"
+    private static let bunnyFarEar = "M58 22 C56 10 58 0 62 -6 C64 -2 64 10 62 22 Z"
+    private static let bunnyNearEar = "M62 24 C58 12 58 2 64 -6 C68 0 70 12 67 24 Z"
+    private static let bunnyInnerEar = "M63.5 20 C61 12 61 4 64.5 -2 C66.5 3 67 12 65.5 20 Z"
+    private static let bunnyFoot = "M54 72 C56 76 60 79 70 79 C72 79 72 77 70 76 L60 74 Z"
+
+    /// Mother's Day: three tulips on curved stems with long leaves, swaying from the bottom.
     private func tulips() {
-        let palette = [dark ? rgb(1.0, 0.55, 0.7) : rgb(0.92, 0.34, 0.54), red,
-                       dark ? rgb(1.0, 0.78, 0.4) : rgb(0.95, 0.6, 0.15)]
-        let size = min(w * 0.3, h * 0.42)
-        for (i, fx) in [0.25, 0.52, 0.78].enumerated() {
-            let sway = sin(t * 1.1 + Double(i) * 1.4) * 5
-            symbol("camera.macro", palette[i], x: w * fx, y: h - 1, size: size * (0.85 + 0.2 * rnd(i, 61)),
-                   angle: sway, anchorY: 1)
-        }
-    }
-
-    /// Memorial Day: red poppies on thin stems, swaying from the bottom.
-    private func poppies() {
-        let petal = dark ? rgb(1.0, 0.3, 0.28) : rgb(0.86, 0.12, 0.12)
-        let middle = dark ? rgb(0.15, 0.1, 0.1) : rgb(0.12, 0.08, 0.08)
-        let stemColor = dark ? rgb(0.45, 0.72, 0.45) : rgb(0.3, 0.55, 0.3)
-        for (i, fx) in [0.22, 0.5, 0.8].enumerated() {
-            let stemH = min(h * (0.3 + 0.14 * rnd(i, 71)), w * 0.6)
-            let r = min(w * 0.07, 4.5)
+        let pink = (dark ? rgb(0.95, 0.42, 0.56) : rgb(0.83, 0.23, 0.36), dark ? rgb(1.0, 0.6, 0.72) : rgb(0.94, 0.42, 0.53), dark ? rgb(0.82, 0.3, 0.44) : rgb(0.71, 0.16, 0.28))
+        let yellow = (dark ? rgb(1.0, 0.8, 0.3) : rgb(0.95, 0.7, 0.12), dark ? rgb(1.0, 0.9, 0.55) : rgb(1.0, 0.84, 0.35), dark ? rgb(0.9, 0.66, 0.2) : rgb(0.85, 0.56, 0.06))
+        let coral = (dark ? rgb(1.0, 0.52, 0.4) : rgb(0.93, 0.38, 0.25), dark ? rgb(1.0, 0.68, 0.55) : rgb(0.98, 0.55, 0.42), dark ? rgb(0.88, 0.4, 0.3) : rgb(0.78, 0.26, 0.16))
+        let leafColor = dark ? rgb(0.42, 0.68, 0.36) : rgb(0.31, 0.54, 0.24)
+        let colors = [pink, yellow, coral]
+        for (i, fx) in [0.24, 0.5, 0.76].enumerated() {
+            let k = min(h * (0.44 + 0.1 * rnd(i, 221)), w * 0.7) / 86
             var c = ctx
             c.translateBy(x: w * fx, y: h)
-            c.rotate(by: .degrees(sin(t * 1.0 + Double(i) * 1.7) * 5))
-            var stem = Path()
-            stem.move(to: .zero)
-            stem.addQuadCurve(to: pt(0, -stemH), control: pt(r * 1.2, -stemH * 0.5))
-            c.stroke(stem, with: .color(stemColor), lineWidth: 0.9)
-            for k in 0..<4 {
-                let a = Double(k) * .pi / 2 + .pi / 4
-                let px = cos(a) * r * 0.6
-                let py = -stemH + sin(a) * r * 0.6
-                c.fill(Path(ellipseIn: CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2)), with: .color(petal))
-            }
-            c.fill(Path(ellipseIn: CGRect(x: -r * 0.4, y: -stemH - r * 0.4, width: r * 0.8, height: r * 0.8)),
-                   with: .color(middle))
+            c.rotate(by: .degrees(sin(t * 1.0 + Double(i) * 1.4) * 4))
+            c.scaleBy(x: i == 1 ? -k : k, y: k)
+            c.fill(svg(Self.tulipLeaf), with: .color(leafColor))
+            c.stroke(svg(Self.tulipStem), with: .color(leafColor), lineWidth: 2)
+            let (back, light, darkSide) = colors[i]
+            c.fill(svg(Self.tulipBack), with: .color(back))
+            c.fill(svg(Self.tulipLeft), with: .color(light))
+            c.fill(svg(Self.tulipRight), with: .color(darkSide))
         }
     }
+
+    /// A tulip about 86 tall, its stem rising from the origin.
+    private static let tulipLeaf = "M-1 0 C-14 -10 -18 -30 -12 -46 C-8 -30 -4 -16 0 -6 Z"
+    private static let tulipStem = "M0 0 C1 -20 -1 -40 1 -58"
+    private static let tulipBack = "M1 -56 C-9 -58 -11 -70 -8 -80 L-4 -74 L1 -84 L6 -74 L10 -80 C13 -70 11 -58 1 -56 Z"
+    private static let tulipLeft = "M1 -56 C-6 -58 -7 -70 -4 -78 C0 -74 2 -66 1 -56 Z"
+    private static let tulipRight = "M1 -56 C8 -58 10 -68 9 -78 C5 -72 3 -64 1 -56 Z"
+
+    /// Memorial Day: red poppies, open, on thin wavy stems, swaying from the bottom.
+    private func poppies() {
+        let deep = dark ? rgb(0.85, 0.16, 0.18) : rgb(0.66, 0.06, 0.1)
+        let back = dark ? rgb(0.92, 0.2, 0.2) : rgb(0.72, 0.08, 0.1)
+        let front = dark ? rgb(1.0, 0.32, 0.3) : rgb(0.89, 0.15, 0.16)
+        let front2 = dark ? rgb(0.98, 0.26, 0.26) : rgb(0.85, 0.12, 0.14)
+        let stem = dark ? rgb(0.45, 0.68, 0.4) : rgb(0.37, 0.54, 0.29)
+        for (i, fx) in [0.22, 0.52, 0.8].enumerated() {
+            let k = min(h * (0.4 + 0.14 * rnd(i, 231)), w * 0.62) / 92
+            var c = ctx
+            c.translateBy(x: w * fx, y: h)
+            c.rotate(by: .degrees(sin(t * 0.95 + Double(i) * 1.7) * 5))
+            c.scaleBy(x: i == 1 ? -k : k, y: k)
+            c.stroke(svg(Self.poppyStem), with: .color(stem), lineWidth: 1.6)
+            c.fill(svg(Self.poppyBackRight), with: .color(deep))
+            c.fill(svg(Self.poppyBackLeft), with: .color(back))
+            c.fill(svg(Self.poppyFrontLeft), with: .color(front))
+            c.fill(svg(Self.poppyFrontRight), with: .color(front2))
+            c.fill(Path(ellipseIn: CGRect(x: -5, y: -73.4, width: 10, height: 6.8)), with: .color(rgb(0.1, 0.05, 0.05)))
+            c.fill(Path(ellipseIn: CGRect(x: -2.6, y: -73, width: 5.2, height: 4)), with: .color(dark ? rgb(0.55, 0.65, 0.35) : rgb(0.42, 0.48, 0.27)))
+        }
+    }
+
+    /// An open poppy about 92 tall, its stem rising from the origin.
+    private static let poppyStem = "M0 0 C3 -20 -3 -40 0 -64"
+    private static let poppyBackRight = "M0 -66 C-6 -84 8 -92 14 -82 C20 -74 14 -64 0 -66 Z"
+    private static let poppyBackLeft = "M0 -66 C6 -84 -8 -92 -14 -82 C-20 -74 -14 -64 0 -66 Z"
+    private static let poppyFrontLeft = "M0 -64 C-4 -60 -18 -58 -20 -68 C-22 -76 -12 -78 -2 -72 Z"
+    private static let poppyFrontRight = "M0 -64 C4 -60 18 -58 20 -68 C22 -76 12 -78 2 -72 Z"
 
     /// Labor Day: a line of red, white and blue pennants fluttering across the cell.
     private func bunting() {
@@ -440,8 +523,10 @@ private struct HolidayScene {
     /// Halloween: a jack-o'-lantern flickering in the corner and bats flapping past.
     private func halloween() {
         // Pumpkin.
-        let s = min(w * 0.42, h * 0.5)
-        let px = w * 0.7, py = h - s * 0.42 - 2
+        // Sits above the bottom 22pt, where the week below's cloud tops reach up.
+        let ground = h - 22
+        let s = min(w * 0.38, max(10, (ground - 20) / 0.98))
+        let px = w * 0.7, py = ground - s * 0.42
         let flicker = 0.7 + 0.18 * sin(t * 9) + 0.12 * sin(t * 23.7)
         glow(px, py, radius: s * 1.05, orange, alpha: 0.35 * flicker)
         let rind = dark ? rgb(1.0, 0.55, 0.15) : rgb(0.93, 0.48, 0.08)
@@ -517,26 +602,102 @@ private struct HolidayScene {
         return p
     }
 
-    /// Thanksgiving: autumn leaves tumbling down.
+    /// Thanksgiving: maple and elm leaves tumbling down, flipping as they turn, each shaded
+    /// from one autumn color to another with darker veins.
     private func leaves() {
         let palette = dark
-            ? [rgb(1.0, 0.55, 0.2), rgb(0.95, 0.32, 0.2), rgb(1.0, 0.78, 0.3), rgb(0.78, 0.5, 0.3)]
-            : [rgb(0.92, 0.45, 0.08), rgb(0.78, 0.18, 0.1), rgb(0.9, 0.62, 0.1), rgb(0.58, 0.34, 0.16)]
-        drift(count: 7, up: false, period: 7.5, salt: 91) { x, y, s, sway, life, seed in
-            let spin = t * (40 + 70 * rnd(seed, 7)) * (seed % 2 == 0 ? 1 : -1)
-            symbol("leaf.fill", palette[seed % palette.count], x: x + sway * 9, y: y,
-                   size: 6 + 4 * s, angle: spin + sway * 30, alpha: fade(life, 0.12), flip: seed % 3 == 0)
+            ? [rgb(1.0, 0.55, 0.2), rgb(0.95, 0.32, 0.2), rgb(1.0, 0.78, 0.3), rgb(0.82, 0.5, 0.28)]
+            : [rgb(0.9, 0.42, 0.1), rgb(0.76, 0.18, 0.1), rgb(0.88, 0.6, 0.1), rgb(0.62, 0.36, 0.16)]
+        drift(count: 5, up: false, period: 8, salt: 91) { x, y, s, sway, life, seed in
+            let maple = seed % 3 != 0
+            let size = 9 + 5 * s
+            let k = size / 64
+            let a = palette[seed % palette.count]
+            let b = palette[(seed / 3 + 1) % palette.count]
+            var c = ctx
+            c.opacity = fade(life, 0.12)
+            c.translateBy(x: x + sway * 10, y: y)
+            c.rotate(by: .degrees(sway * 50 + 360 * rnd(seed, 7) + t * 25 * (seed % 2 == 0 ? 1 : -1)))
+            // The flip: squash one way as the leaf turns edge-on.
+            let turn = cos(t * (1.2 + rnd(seed, 8)) + Double(seed))
+            c.scaleBy(x: k * (0.25 + 0.75 * abs(turn)), y: k)
+            let shape = svg(maple ? Self.mapleLeaf : Self.elmLeaf)
+            c.fill(shape, with: .linearGradient(Gradient(colors: [a, b]), startPoint: pt(0, -30), endPoint: pt(0, 30)))
+            var veins = c
+            veins.opacity = 0.45
+            veins.stroke(svg(maple ? Self.mapleVeins : Self.elmVeins), with: .color(rgb(0.35, 0.15, 0.05)), lineWidth: 1.2)
         }
+    }
+
+    /// Leaves about 64 tall, centered on the origin, stems down.
+    private static let mapleLeaf = "M0 30 L-1 18 C-8 22 -14 22 -22 20 L-19 14 L-30 4 L-25 2 L-28 -8 L-19 -6 L-17 -11 L-9 -3 L-11 -20 L-5 -17 L0 -30 L5 -17 L11 -20 L9 -3 L17 -11 L19 -6 L28 -8 L25 2 L30 4 L19 14 L22 20 C14 22 8 22 1 18 L1 30 Z"
+    private static let mapleVeins = "M0 20 L0 -26 M0 16 L-22 -4 M0 16 L22 -4 M0 18 L-16 16 M0 18 L16 16"
+    private static let elmLeaf = "M0 34 L0 26 C-8 25 -14 18 -15 8 L-13 7 L-16 3 L-14 1 L-16 -4 L-13 -5 L-14 -11 L-11 -11 L-11 -17 L-8 -17 L-7 -23 L-4 -23 L0 -32 L4 -23 L7 -23 L8 -17 L11 -17 L11 -11 L14 -11 L13 -5 L16 -4 L14 1 L16 3 L13 7 L15 8 C14 18 8 25 1 26 L1 34 Z"
+    private static let elmVeins = "M0.5 26 L0.5 -28 M0.5 18 L-11 8 M0.5 18 L11 8 M0.5 8 L-13 -3 M0.5 8 L13 -3 M0.5 -2 L-11 -12 M0.5 -2 L11 -12 M0.5 -12 L-7 -19 M0.5 -12 L7 -19"
+
+    /// Father's Day: a fishing bobber riding on still water, bobbing, with the odd nibble
+    /// that dips it and sends out rings.
+    private func fishing() {
+        let water = h - 24 > 26 ? h - 24 : h * 0.62
+        let bx = w * 0.62
+        let r = min(w * 0.06, 3.6)
+        let cycle = 4.5
+        let n = Int(floor(t / cycle))
+        let q = t / cycle - floor(t / cycle)
+        let nibbled = rnd(n, 241) < 0.55
+        let nibble = nibbled && q < 0.25 ? sin(q / 0.25 * .pi) : 0
+        let bob = sin(t * 1.6) * 0.6 + nibble * r * 0.9
+        let by = water + bob
+        let ripple = dark ? rgb(0.6, 0.75, 0.95) : rgb(0.35, 0.5, 0.72)
+        // Rings: a slow one always, and a quick one after each nibble.
+        let rings: [(age: Double, alpha: Double)] = [
+            ((t / 3.2).truncatingRemainder(dividingBy: 1), 0.5),
+            (q / 0.6, nibbled ? 0.9 : 0),
+        ]
+        for ring in rings where ring.age < 1 && ring.alpha > 0 {
+            let age = ring.age
+            let rx = r * 1.4 + age * r * 4.5
+            var c = ctx
+            c.opacity = ring.alpha * (1 - age)
+            c.stroke(Path(ellipseIn: CGRect(x: bx - rx, y: water - rx * 0.22, width: rx * 2, height: rx * 0.44)),
+                     with: .color(ripple), lineWidth: 0.7)
+        }
+        // A faint waterline either side.
+        var surface = Path()
+        surface.move(to: pt(bx - r * 7, water))
+        surface.addLine(to: pt(bx - r * 2.2, water))
+        surface.move(to: pt(bx + r * 2.2, water))
+        surface.addLine(to: pt(bx + r * 7, water))
+        var sc = ctx
+        sc.opacity = 0.35
+        sc.stroke(surface, with: .color(ripple), lineWidth: 0.6)
+        // The line, slack, up and out of the cell's top right.
+        var fishingLine = Path()
+        fishingLine.move(to: pt(bx, by - r * 2))
+        fishingLine.addQuadCurve(to: pt(w + 2, -2), control: pt(bx + (w - bx) * 0.2, h * 0.15))
+        var lc = ctx
+        lc.opacity = 0.5
+        lc.stroke(fishingLine, with: .color(silver), lineWidth: 0.5)
+        // Bobber: red top, white bottom (below the waterline it's hidden).
+        var c = ctx
+        c.clip(to: Path(CGRect(x: bx - r * 3, y: -100, width: r * 6, height: water + 100 + r * 0.35)))
+        c.fill(Path(ellipseIn: CGRect(x: bx - r, y: by - r, width: r * 2, height: r * 2)), with: .color(dark ? rgb(0.95, 0.95, 0.95) : rgb(0.82, 0.84, 0.88)))
+        var top = c
+        top.clip(to: Path(CGRect(x: bx - r * 2, y: by - r * 2, width: r * 4, height: r * 2)))
+        top.fill(Path(ellipseIn: CGRect(x: bx - r, y: by - r, width: r * 2, height: r * 2)), with: .color(red))
+        c.fill(Path(CGRect(x: bx - 0.4, y: by - r * 2, width: 0.8, height: r)), with: .color(red))
     }
 
     /// Hanukkah: a menorah along the bottom with that night's candles lit, right to left,
     /// plus the shamash in the middle. Flames flicker and glow.
     private func menorah(night: Int) {
-        // Small: about two fifths of the cell's width, at the bottom, centered.
+        // Small: about two fifths of the cell's width.
         let width = min(w * 0.4, h * 0.6, 24)
         let spacing = width / 8
-        let cx = w / 2
-        let baseY = h - 3
+        // Right side, above the bottom 22pt where the week below's cloud tops reach up,
+        // but never so high its flames leave the cell.
+        let cx = w - width / 2 - 4
+        let baseY = max(h - 24, width * 0.8 + 4)
         let armY = baseY - width * 0.42
         let metal = dark ? rgb(0.62, 0.74, 1.0) : rgb(0.22, 0.38, 0.75)
         let lw = max(0.6, spacing * 0.2)
@@ -615,64 +776,64 @@ private struct HolidayScene {
         }
     }
 
-    /// Christmas: a string of bright colored lights wrapped up the left edge, across the
-    /// top and down the right edge, each bulb twinkling on its own with an occasional sparkle.
+    /// Christmas: a string of colored pinpoint lights wrapped up the left edge, across the
+    /// top and down the right edge. Bulbs point every which way, some out past the cell,
+    /// each glowing softly and twinkling on its own.
     private func christmas() {
-        let inset = 2.0
+        let inset = 3.0
         let left = h - inset
         let top = w - inset * 2
         let total = left * 2 + top
-        let spacing = 8.5
-        // A point along the wire by distance from the bottom-left, and which way is in.
+        let spacing = 12.0
         func along(_ d: Double) -> (x: Double, y: Double, inX: Double, inY: Double) {
             if d < left { return (inset, h - d, 1, 0) }
             if d < left + top { return (inset + d - left, inset, 0, 1) }
             return (w - inset, inset + d - left - top, -1, 0)
         }
-        // The wire scallops gently inward between bulbs.
         var wire = Path()
         var d = 0.0
         while d <= total {
             let p = along(d)
-            let sag = 1.3 * abs(sin(.pi * d / spacing))
+            let sag = 1.4 * abs(sin(.pi * d / spacing))
             let q = pt(p.x + p.inX * sag, p.y + p.inY * sag)
             if d == 0 { wire.move(to: q) } else { wire.addLine(to: q) }
             d += 1
         }
-        ctx.stroke(wire, with: .color(dark ? rgb(0.4, 0.58, 0.42) : rgb(0.16, 0.4, 0.22)),
-                   style: StrokeStyle(lineWidth: 0.7, lineJoin: .round))
+        var wc = ctx
+        wc.opacity = 0.75
+        wc.stroke(wire, with: .color(dark ? rgb(0.35, 0.5, 0.37) : rgb(0.16, 0.36, 0.2)),
+                  style: StrokeStyle(lineWidth: 0.6, lineJoin: .round))
 
-        let bulbs = [dark ? rgb(1.0, 0.3, 0.3) : rgb(0.95, 0.12, 0.15),
-                     dark ? rgb(1.0, 0.82, 0.3) : rgb(1.0, 0.7, 0.05),
-                     dark ? rgb(0.35, 0.95, 0.45) : rgb(0.1, 0.75, 0.3),
-                     dark ? rgb(0.4, 0.7, 1.0) : rgb(0.15, 0.45, 1.0),
-                     dark ? rgb(1.0, 0.5, 0.85) : rgb(0.95, 0.25, 0.65)]
+        let bulbs = [dark ? rgb(1.0, 0.2, 0.22) : rgb(0.92, 0.08, 0.12),
+                     dark ? rgb(1.0, 0.76, 0.15) : rgb(0.98, 0.66, 0.0),
+                     dark ? rgb(0.2, 0.92, 0.38) : rgb(0.05, 0.7, 0.25),
+                     dark ? rgb(0.3, 0.58, 1.0) : rgb(0.1, 0.38, 0.98),
+                     dark ? rgb(1.0, 0.36, 0.8) : rgb(0.92, 0.18, 0.6)]
         let count = Int(total / spacing)
-        let sparkleStep = floor(t * 2.5)
-        let sparklePhase = t * 2.5 - sparkleStep
+        let sparkleStep = floor(t * 2)
+        let sparklePhase = t * 2 - sparkleStep
         for i in 1..<max(2, count) {
             let p = along(Double(i) * spacing)
             let color = bulbs[i % bulbs.count]
-            // A slow breathe, plus now and then a quick bright sparkle.
-            let breathe = 0.5 + 0.5 * sin(t * (1.3 + 1.1 * rnd(i, 111)) + rnd(i, 112) * 6.3)
-            let sparkle = rnd(i * 7919 + Int(sparkleStep), 113) < 0.07 ? pow(1 - sparklePhase, 2) : 0
-            let bright = min(1, 0.45 + 0.4 * breathe + sparkle)
-            // Bulbs hang inward from the wire.
-            let bx = p.x + p.inX * 3.6
-            let by = p.y + p.inY * 3.6
-            glow(bx, by, radius: 5 + 3.5 * bright, color, alpha: 0.85 * bright)
+            let breathe = 0.5 + 0.5 * sin(t * (1.1 + 1.2 * rnd(i, 111)) + rnd(i, 112) * 6.3)
+            let sparkle = rnd(i * 7919 + Int(sparkleStep), 113) < 0.06 ? pow(1 - sparklePhase, 2) : 0
+            let bright = min(1, 0.35 + 0.45 * breathe + sparkle * 0.6)
+            // Each bulb points its own way off the wire: mostly inward, some along it, some out.
+            let inward = atan2(p.inY, p.inX)
+            let angle = inward + (rnd(i, 114) - 0.5) * 3.6
+            let bx = p.x + cos(angle) * 2.6
+            let by = p.y + sin(angle) * 2.6
+            glow(bx, by, radius: 2.4 + 1.6 * bright, color, alpha: 0.7 * bright)
             var c = ctx
             c.translateBy(x: p.x, y: p.y)
-            let hang = p.inX > 0 ? -90.0 : (p.inX < 0 ? 90.0 : 0.0)
-            c.rotate(by: .degrees(hang + (rnd(i, 114) - 0.5) * 30))
+            c.rotate(by: .radians(angle - .pi / 2))
+            c.fill(Path(CGRect(x: -0.6, y: 0, width: 1.2, height: 1.0)), with: .color(dark ? rgb(0.3, 0.4, 0.3) : rgb(0.2, 0.3, 0.22)))
             var bulb = c
-            bulb.opacity = 0.7 + 0.3 * bright
-            bulb.fill(Path(ellipseIn: CGRect(x: -1.5, y: 0.9, width: 3.0, height: 4.4)), with: .color(color))
-            c.fill(Path(CGRect(x: -1.0, y: -0.2, width: 2.0, height: 1.3)), with: .color(dark ? rgb(0.35, 0.45, 0.35) : rgb(0.2, 0.32, 0.22)))
-            // A hot white center when it's brightest.
+            bulb.opacity = 0.75 + 0.25 * bright
+            bulb.fill(Path(ellipseIn: CGRect(x: -0.95, y: 0.9, width: 1.9, height: 2.8)), with: .color(color))
             var core = c
-            core.opacity = max(0, bright - 0.55) * 2
-            core.fill(Path(ellipseIn: CGRect(x: -0.7, y: 2.0, width: 1.4, height: 1.8)), with: .color(.white))
+            core.opacity = max(0, bright - 0.6) * 2
+            core.fill(Path(ellipseIn: CGRect(x: -0.45, y: 1.7, width: 0.9, height: 1.1)), with: .color(.white))
         }
     }
 }

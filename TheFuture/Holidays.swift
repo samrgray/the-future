@@ -1,9 +1,9 @@
-import Foundation
+import SwiftUI
 
 /// Holidays that get animated art behind their day cells (HolidayArt.swift).
 enum Holiday: Equatable {
     case newYearsDay, mlkDay, lunarNewYear, valentines, presidentsDay, stPatricks, easter,
-         mothersDay, memorialDay, juneteenth, independenceDay, laborDay, halloween,
+         mothersDay, fathersDay, memorialDay, juneteenth, independenceDay, laborDay, halloween,
          thanksgiving, christmasEve, christmas, newYearsEve
     /// A day of Hanukkah, by the night whose candles are lit that evening (1 to 8).
     case hanukkah(night: Int)
@@ -21,6 +21,7 @@ extension Holiday {
         case .stPatricks: return "stPatricks"
         case .easter: return "easter"
         case .mothersDay: return "mothersDay"
+        case .fathersDay: return "fathersDay"
         case .memorialDay: return "memorialDay"
         case .juneteenth: return "juneteenth"
         case .independenceDay: return "independenceDay"
@@ -45,6 +46,7 @@ extension Holiday {
         ("easter", "Easter", "oval.portrait"),
         ("mothersDay", "Mother\u{2019}s Day", "camera.macro"),
         ("memorialDay", "Memorial Day", "flag"),
+        ("fathersDay", "Father\u{2019}s Day", "figure.fishing"),
         ("juneteenth", "Juneteenth", "sparkle"),
         ("independenceDay", "Independence Day", "sparkles"),
         ("laborDay", "Labor Day", "hammer"),
@@ -149,6 +151,7 @@ enum Holidays {
         set(easter(y), .easter)
         set(nth(2, weekday: 1, month: 5, year: y), .mothersDay)
         set(nth(-1, weekday: 2, month: 5, year: y), .memorialDay)
+        set(nth(3, weekday: 1, month: 6, year: y), .fathersDay)
         set((6, 19), .juneteenth)
         set((7, 4), .independenceDay)
         set(nth(1, weekday: 2, month: 9, year: y), .laborDay)
@@ -228,5 +231,75 @@ enum Holidays {
             day = next
         }
         return nil
+    }
+}
+
+/// Builds SwiftUI paths from SVG path data, so holiday shapes can be drawn and checked in a
+/// browser first. Handles absolute M, L, Q, C and Z only. Parsed paths are cached.
+enum SVGPath {
+    private static var cache: [String: Path] = [:]
+
+    static func path(_ d: String) -> Path {
+        if let cached = cache[d] { return cached }
+        let parsed = parse(d)
+        cache[d] = parsed
+        return parsed
+    }
+
+    private static func parse(_ d: String) -> Path {
+        // Tokens: command letters and numbers (a minus sign starts a new number).
+        var tokens: [String] = []
+        var current = ""
+        func flush() {
+            if !current.isEmpty { tokens.append(current) }
+            current = ""
+        }
+        for ch in d {
+            if ch.isLetter {
+                flush()
+                tokens.append(String(ch))
+            } else if ch == " " || ch == "," || ch == "\n" {
+                flush()
+            } else if ch == "-" {
+                flush()
+                current = "-"
+            } else {
+                current.append(ch)
+            }
+        }
+        flush()
+
+        var path = Path()
+        var command = "M"
+        var numbers: [CGFloat] = []
+        func p(_ i: Int) -> CGPoint { CGPoint(x: numbers[i], y: numbers[i + 1]) }
+        for token in tokens {
+            if let value = Double(token) {
+                numbers.append(CGFloat(value))
+            } else {
+                command = token
+                numbers.removeAll()
+                if command == "Z" || command == "z" { path.closeSubpath() }
+                continue
+            }
+            switch command {
+            case "M" where numbers.count == 2:
+                path.move(to: p(0))
+                numbers.removeAll()
+                command = "L"
+            case "L" where numbers.count == 2:
+                path.addLine(to: p(0))
+                numbers.removeAll()
+            case "Q" where numbers.count == 4:
+                path.addQuadCurve(to: p(2), control: p(0))
+                numbers.removeAll()
+            case "C" where numbers.count == 6:
+                path.addCurve(to: p(4), control1: p(0), control2: p(2))
+                numbers.removeAll()
+            default:
+                break
+            }
+        }
+        return path
     }
 }
