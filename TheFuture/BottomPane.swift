@@ -43,13 +43,15 @@ struct BottomPane<Content: View>: View {
         UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14, style: .continuous)
     }
 
-    /// Drag the grabber up for the full height, down for half, or further down to close.
+    /// Drag the grabber strip up for the full height, down for half, or further down to close.
     private var grabber: some View {
         Capsule()
             .fill(Color.faded(.label, by: 0.7))
             .frame(width: 36, height: 5)
+            .padding(.top, 8)
             .frame(maxWidth: .infinity)
-            .frame(height: 20)
+            // A tall strip, so it's easy to catch with a thumb and swipe down.
+            .frame(height: 36, alignment: .top)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 2, coordinateSpace: .global)

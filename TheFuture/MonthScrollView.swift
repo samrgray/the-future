@@ -495,12 +495,25 @@ struct MonthScrollView: View {
     private func show(_ content: PaneContent, week: Date) {
         if holding { return }
         if let ended = holdEndedAt, Date().timeIntervalSince(ended) < 0.4 { return }
+        // Tapping the day or event that's already open closes the pane.
+        if isOpen(content) {
+            pane = nil
+            return
+        }
         if pane == nil {
             paneHeight = .medium
             revealAbovePane(content, week: week)
         }
         paneReturnDay = nil
         pane = content
+    }
+
+    private func isOpen(_ content: PaneContent) -> Bool {
+        switch (pane, content) {
+        case (.event(let open), .event(let tapped)): return open.id == tapped.id
+        case (.day(let open), .day(let tapped)): return cal.isDate(open, inSameDayAs: tapped)
+        default: return false
+        }
     }
 
     /// If the tapped day would end up under the half-height pane, scroll the month up
