@@ -45,7 +45,7 @@ struct HolidayArt: View {
     private func strength(dark: Bool) -> Double {
         switch holiday {
         // Rendered in 3D and lit by shaders: shown at full strength.
-        case .christmas, .hanukkah: return 1
+        case .christmas, .hanukkah, .christmasEve, .halloween, .lunarNewYear, .valentines: return 1
         case .mlkDay, .easter, .mothersDay, .memorialDay, .thanksgiving, .fathersDay: return dark ? 0.7 : 0.62
         default: return dark ? 0.62 : 0.5
         }
@@ -282,57 +282,51 @@ private struct HolidayScene {
     private static let doveBody = "M88 22 L83 21 C82 15 75 13 70 17 C66 21 60 21 52 22 C40 23 30 25 24 27 L8 24 C4 27 4 33 8 35 L26 34 C34 41 46 42 58 40 C68 38 74 32 77 28 C80 25 84 24 88 22 Z"
     private static let doveWing = "M0 0 C2 -12 -8 -29 -26 -41 L-24 -35 L-31 -37 L-25 -30 L-31 -30 L-24 -24 L-29 -22 L-20 -17 C-14 -11 -8 -4 -4 3 Z"
 
-    /// Lunar New Year: two red lanterns hanging from the top, swaying and glowing.
+    /// Lunar New Year: two red paper lanterns (a Blender render) hanging on strings from the
+    /// top, swaying, each with a warm glow that flickers like a candle inside.
     private func lanterns() {
-        let lanternRed = dark ? rgb(1.0, 0.3, 0.26) : rgb(0.85, 0.1, 0.1)
-        let anchors: [(x: Double, length: Double)] = [(0.6, 0.3), (0.85, 0.46)]
-        for (i, a) in anchors.enumerated() {
-            let size = min(w * 0.24, h * 0.28)
-            let length = max(h * a.length, 20)
+        let image = ctx.resolve(Image("HolidayLantern"))
+        let string = dark ? rgb(0.9, 0.75, 0.35) : rgb(0.67, 0.47, 0.12)
+        for (i, a) in [(x: 0.38, length: 0.5), (x: 0.74, length: 0.62)].enumerated() {
+            let lw = min(w * 0.26, 15)
+            let lh = lw / 0.625
+            let hx = w * a.x
+            let length = max(h * a.length - lh * 0.3, 8)
+            let swing = sin(t * 1.2 + Double(i) * 1.9) * 0.1
             var c = ctx
-            c.translateBy(x: w * a.x, y: 0)
-            c.rotate(by: .degrees(sin(t * 1.2 + Double(i) * 1.9) * 6))
-            let bodyY = length + size * 0.45
-            // String and caps.
-            var string = Path()
-            string.move(to: .zero)
-            string.addLine(to: pt(0, length))
-            c.stroke(string, with: .color(gold), lineWidth: 0.8)
-            // Glow behind the body, flickering a little like a flame.
-            let flicker = 0.8 + 0.2 * sin(t * 7 + Double(i) * 3) * sin(t * 3.1 + Double(i))
-            var g = c
-            g.opacity = 0.45 * flicker
-            g.fill(Path(ellipseIn: CGRect(x: -size, y: bodyY - size, width: size * 2, height: size * 2)),
-                   with: .radialGradient(Gradient(colors: [gold, gold.opacity(0)]), center: pt(0, bodyY),
-                                         startRadius: 0, endRadius: size))
-            let body = CGRect(x: -size / 2, y: bodyY - size * 0.42, width: size, height: size * 0.84)
-            c.fill(Path(ellipseIn: body), with: .color(lanternRed))
-            // Ribs.
-            var ribs = c
-            ribs.opacity = 0.35
-            ribs.stroke(Path(ellipseIn: body.insetBy(dx: size * 0.22, dy: 0)), with: .color(gold), lineWidth: 0.6)
-            let cap = CGRect(x: -size * 0.22, y: 0, width: size * 0.44, height: max(1.5, size * 0.1))
-            c.fill(Path(roundedRect: cap.offsetBy(dx: 0, dy: body.minY - cap.height * 0.6), cornerRadius: 0.8), with: .color(gold))
-            c.fill(Path(roundedRect: cap.offsetBy(dx: 0, dy: body.maxY - cap.height * 0.4), cornerRadius: 0.8), with: .color(gold))
-            // Tassel.
-            let tasselTop = Double(body.maxY) + Double(cap.height) * 0.6
-            let swing = sin(t * 1.6 + Double(i)) * 1.5
-            var tassel = Path()
-            for k in -1...1 {
-                tassel.move(to: pt(Double(k) * 0.9, tasselTop))
-                tassel.addLine(to: pt(Double(k) * 1.2 + swing, tasselTop + size * 0.5))
-            }
-            c.stroke(tassel, with: .color(gold), style: StrokeStyle(lineWidth: 0.7, lineCap: .round))
+            c.translateBy(x: hx, y: 0)
+            c.rotate(by: .radians(swing))
+            var thread = Path()
+            thread.move(to: .zero)
+            thread.addLine(to: pt(0, length))
+            var sc = c
+            sc.opacity = 0.8
+            sc.stroke(thread, with: .color(string), lineWidth: 0.5)
+            c.draw(image, in: CGRect(x: -lw / 2, y: length, width: lw, height: lh))
+            // The glow follows the lantern's body as it swings.
+            let by = length + 0.438 * lh
+            let gx = hx - sin(swing) * by
+            let gy = cos(swing) * by
+            let flicker = 0.75 + 0.25 * sin(t * 5 + Double(i) * 3) * sin(t * 2.1 + Double(i))
+            let r = lw * 0.75
+            let shader = ShaderLibrary.holidayGlow(.float2(gx, gy), .float(r), .float(flicker * 0.8),
+                                                   .color(rgb(1, 0.3, 0.08)), .float(dark ? 1 : 0))
+            ctx.fill(Path(CGRect(x: gx - r * 2.2, y: gy - r * 2.2, width: r * 4.4, height: r * 4.4)), with: .shader(shader))
         }
     }
 
-    /// Valentine's Day: hearts rising and swaying, beating faintly.
+    /// Valentine's Day: glossy red hearts (a Blender render) drifting up and swaying, three at
+    /// a time.
     private func hearts() {
-        let palette = [red, dark ? rgb(1.0, 0.55, 0.72) : rgb(0.93, 0.36, 0.56)]
-        drift(count: 3, up: true, period: 7, salt: 31) { x, y, s, sway, life, seed in
-            let beat = 1 + 0.08 * max(0, sin(t * 6 + Double(seed)))
-            symbol("heart.fill", palette[seed % 2], x: x + sway * 5, y: y,
-                   size: (6 + 5 * s) * beat, angle: sway * 12, alpha: fade(life))
+        let image = ctx.resolve(Image("HolidayHeart"))
+        drift(count: 3, up: true, period: 7, salt: 31) { x, y, s, sway, life, _ in
+            let size = 8 + 4 * s
+            var c = ctx
+            c.opacity = fade(life)
+            c.translateBy(x: x + sway * 4, y: y)
+            c.rotate(by: .radians(sway * 0.18))
+            let hh = size / 1.0345
+            c.draw(image, in: CGRect(x: -size / 2, y: -hh / 2, width: size, height: hh))
         }
     }
 
@@ -520,61 +514,82 @@ private struct HolidayScene {
         }
     }
 
-    /// Halloween: a jack-o'-lantern flickering in the corner and bats flapping past.
+    /// Halloween: a carved jack-o'-lantern (a Blender render) at the bottom right with light
+    /// flickering in its eyes and mouth, and cobwebs in both top corners, a spider bobbing on
+    /// a thread from the right one.
     private func halloween() {
-        // Pumpkin.
-        // Sits above the bottom 22pt, where the week below's cloud tops reach up.
-        let ground = h - 22
-        let s = min(w * 0.38, max(10, (ground - 20) / 0.98))
-        let px = w * 0.7, py = ground - s * 0.42
-        let flicker = 0.7 + 0.18 * sin(t * 9) + 0.12 * sin(t * 23.7)
-        glow(px, py, radius: s * 1.05, orange, alpha: 0.35 * flicker)
-        let rind = dark ? rgb(1.0, 0.55, 0.15) : rgb(0.93, 0.48, 0.08)
-        let shade = dark ? rgb(0.85, 0.4, 0.08) : rgb(0.8, 0.36, 0.05)
-        for dx in [-0.22, 0.22] {
-            ctx.fill(Path(ellipseIn: CGRect(x: px + s * dx - s * 0.32, y: py - s * 0.4, width: s * 0.64, height: s * 0.8)),
-                     with: .color(shade))
+        cobwebs()
+        let pw = min(w * 0.44, 24)
+        let ph = pw / 0.9502
+        let x = w - pw - 3
+        let y = h - ph - 2
+        ctx.draw(ctx.resolve(Image("HolidayPumpkin")), in: CGRect(x: x, y: y, width: pw, height: ph))
+        let flicker = 0.65 + 0.2 * sin(t * 9) + 0.15 * sin(t * 23.7 + 1)
+        let face: [(Double, Double, Double)] = [(0.357, 0.389, 3), (0.643, 0.389, 3), (0.5, 0.489, 3), (0.5, 0.647, 5)]
+        for (u, v, size) in face {
+            let fx = x + u * pw
+            let fy = y + v * ph
+            let r = size * flicker
+            let shader = ShaderLibrary.holidayGlow(.float2(fx, fy), .float(r), .float(flicker * 0.9),
+                                                   .color(rgb(1, 0.7, 0.15)), .float(dark ? 1 : 0))
+            ctx.fill(Path(CGRect(x: fx - r * 2.2, y: fy - r * 2.2, width: r * 4.4, height: r * 4.4)), with: .shader(shader))
         }
-        ctx.fill(Path(ellipseIn: CGRect(x: px - s * 0.34, y: py - s * 0.42, width: s * 0.68, height: s * 0.84)),
-                 with: .color(rind))
-        ctx.fill(Path(roundedRect: CGRect(x: px - s * 0.05, y: py - s * 0.56, width: s * 0.1, height: s * 0.18), cornerRadius: 1),
-                 with: .color(dark ? rgb(0.5, 0.65, 0.3) : rgb(0.35, 0.45, 0.15)))
-        // Face, lit from inside.
-        let lit = dark ? rgb(1.0, 0.92, 0.5) : rgb(1.0, 0.86, 0.3)
-        var face = Path()
-        for side in [-1.0, 1.0] {
-            face.move(to: pt(px + side * s * 0.2, py - s * 0.18))
-            face.addLine(to: pt(px + side * s * 0.08, py - s * 0.02))
-            face.addLine(to: pt(px + side * s * 0.26, py - s * 0.02))
-            face.closeSubpath()
-        }
-        face.move(to: pt(px - s * 0.24, py + s * 0.1))
-        let teeth = 6
-        for k in 1...teeth {
-            let fx = px - s * 0.24 + s * 0.48 * Double(k) / Double(teeth)
-            face.addLine(to: pt(fx, py + s * (k % 2 == 0 ? 0.1 : 0.17)))
-        }
-        face.addQuadCurve(to: pt(px - s * 0.24, py + s * 0.1), control: pt(px, py + s * 0.38))
-        var f = ctx
-        f.opacity = flicker
-        f.fill(face, with: .color(lit))
+    }
 
-        // Bats.
-        let batColor = dark ? rgb(0.72, 0.6, 0.88) : rgb(0.24, 0.16, 0.3)
-        for i in 0..<3 {
-            let period = 6.5 + 2.5 * rnd(i, 81)
-            let local = t / period + rnd(i, 82)
-            let p = local - floor(local)
-            let pass = Int(floor(local))
-            let span = 5.5 + 2 * rnd(i, 83)
-            let leftward = rnd(pass * 3 + i, 84) < 0.5
-            let x = leftward ? w + span - (w + span * 2) * p : -span + (w + span * 2) * p
-            let y = h * (0.3 + 0.3 * rnd(pass * 3 + i, 85)) + sin(p * 4 * .pi) * 4
-            let flap = sin(t * 16 + Double(i) * 2)
-            var c = ctx
-            c.opacity = fade(p, 0.1)
-            c.translateBy(x: x, y: y)
-            c.fill(bat(span: span, flap: flap), with: .color(batColor))
+    /// Cobwebs in the cell's top corners: spokes from the corner and sagging threads between
+    /// them, stirring slightly in a breeze.
+    private func cobwebs() {
+        let reach = min(w * 0.42, 22)
+        let thread = dark ? Color(red: 0.88, green: 0.88, blue: 0.92).opacity(0.5) : Color(red: 0.37, green: 0.37, blue: 0.41).opacity(0.5)
+        for side in 0..<2 {
+            let cx = side == 1 ? w : 0.0
+            let dir = side == 1 ? -1.0 : 1.0
+            let sway = sin(t * 0.8 + Double(side) * 2) * 0.6
+            let spokes: [(dx: Double, dy: Double, len: Double)] = (0..<6).map { k -> (dx: Double, dy: Double, len: Double) in
+                let a = Double(k) / 5 * .pi / 2
+                return (cos(a) * dir, sin(a), reach * (0.82 + 0.18 * rnd(k + side * 9, 5)))
+            }
+            func at(_ k: Int, _ f: Double) -> CGPoint {
+                let sp = spokes[k]
+                return pt(cx + sp.dx * sp.len * f + sway * f * f, sp.dy * sp.len * f + sway * 0.5 * f * f)
+            }
+            var web = Path()
+            for k in 0..<6 {
+                web.move(to: pt(cx, 0))
+                web.addLine(to: at(k, 1))
+            }
+            for f in [0.25, 0.42, 0.6, 0.78, 0.95] {
+                for k in 0..<5 {
+                    let a = at(k, f)
+                    let b = at(k + 1, f)
+                    let mx = (Double(a.x) + Double(b.x)) / 2
+                    let my = (Double(a.y) + Double(b.y)) / 2
+                    if k == 0 { web.move(to: a) }
+                    web.addQuadCurve(to: b, control: pt(mx + (cx - mx) * 0.22, my - my * 0.22))
+                }
+            }
+            ctx.stroke(web, with: .color(thread), lineWidth: 0.35)
+            if side == 1 {
+                // A small spider bobbing on its thread.
+                let sx = w - reach * 0.45
+                let drop = reach * 0.9 + sin(t * 1.1) * 3
+                var line = Path()
+                line.move(to: pt(sx, reach * 0.3))
+                line.addLine(to: pt(sx, drop))
+                for s2 in [-1.0, 1.0] {
+                    for l in 0..<4 {
+                        let ly = drop + 0.8 + Double(l) * 0.6
+                        line.move(to: pt(sx + s2 * 0.8, ly))
+                        line.addQuadCurve(to: pt(sx + s2 * 2.8, ly + 0.8),
+                                          control: pt(sx + s2 * 2.2, ly - 1 + sin(t * 6 + Double(l)) * 0.2))
+                    }
+                }
+                ctx.stroke(line, with: .color(thread), lineWidth: 0.35)
+                let body = dark ? rgb(0.82, 0.82, 0.86) : rgb(0.16, 0.16, 0.18)
+                var bc = ctx
+                bc.opacity = 0.85
+                bc.fill(Path(ellipseIn: CGRect(x: sx - 1.1, y: drop + 0.1, width: 2.2, height: 3.0)), with: .color(body))
+            }
         }
     }
 
@@ -689,14 +704,13 @@ private struct HolidayScene {
     }
 
     /// Hanukkah: a brass menorah rendered in Blender (HolidayMenorah1-8, one per night,
-    /// candles filling from the right plus the shamash), on the right of the cell above the
-    /// week below's cloud tops. A shader draws each flame, flickering and swaying.
+    /// candles filling from the right plus the shamash), at the bottom right of the cell. A shader draws each flame, flickering and swaying.
     private func menorah(night: Int) {
         let n = max(1, min(8, night))
         let mw = min(w * 0.48, 28)
         let mh = mw / 0.8611
         let x = w - mw - 3
-        let y = max(h - 22 - mh, 4)
+        let y = h - mh - 3
         let image = ctx.resolve(Image("HolidayMenorah\(n)"))
         ctx.draw(image, in: CGRect(x: x, y: y, width: mw, height: mh))
         // Wick tops in the render, as fractions of its width and height.
@@ -712,20 +726,16 @@ private struct HolidayScene {
         }
     }
 
-    /// Christmas Eve: a star twinkling high in the cell.
+    /// Christmas Eve: Santa's red velvet sack of presents (a Blender render), sitting at the
+    /// bottom right and settling a little, as if just set down.
     private func christmasEve() {
-        let x = w * 0.78
-        let y = max(min(h * 0.3, 34), 12)
-        let pulse = 0.75 + 0.25 * sin(t * 2.1)
-        glow(x, y, radius: min(w * 0.3, 18) * pulse, gold, alpha: 0.55)
-        symbol("star.fill", gold, x: x, y: y, size: min(w * 0.2, 11) * (0.92 + 0.08 * pulse), angle: sin(t * 0.7) * 6)
-        // Four thin rays that slowly turn.
-        let ray = min(w * 0.22, 13) * pulse
-        for k in 0..<4 {
-            let a = Double(k) * .pi / 2 + t * 0.25
-            line(pt(x + cos(a) * ray * 0.45, y + sin(a) * ray * 0.45), pt(x + cos(a) * ray, y + sin(a) * ray),
-                 gold, width: 0.6, alpha: 0.6)
-        }
+        let sw = min(w * 0.5, 28)
+        let sh = sw / 0.9038
+        let settle = 1 + 0.012 * sin(t * 1.3)
+        var c = ctx
+        c.translateBy(x: w - sw / 2 - 3, y: h - 2)
+        c.scaleBy(x: 1 / settle, y: settle)
+        c.draw(c.resolve(Image("HolidaySack")), in: CGRect(x: -sw / 2, y: -sh, width: sw, height: sh))
     }
 
     /// Christmas: glass bulbs rendered in Blender (HolidayBulb*), on a wire wrapped up the left
