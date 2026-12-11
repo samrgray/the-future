@@ -323,6 +323,9 @@ float3 scene(thread const Ctx &C, float2 p, float3 col, bool dark, float2 fragPx
     float3 cc=mix(float3(0.12,0.125,0.14), float3(0.29,0.30,0.33), ct)+cl_l*0.13+wet*float3(0.05,0.06,0.08);
     cc*=1.0-sun*0.3*ct;
     cc+=float3(1.0,0.88,0.68)*rim*0.6;
+    // The sun's glow lights the cloud too, so a cloud is always brighter than the glow around it
+    // and reads as in front of it, not as a dim patch seen through the haze.
+    cc+=float3(1.0,0.80,0.55)*light*1.15;
     col=mix(col, cc, ca);
     col+=float3(0.8,0.85,1.0)*flash(C)*st*0.35*ca;
   } else {
