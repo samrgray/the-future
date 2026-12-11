@@ -7,12 +7,17 @@ struct DayEventsView: View {
     var onOpenEvent: (CalendarEvent) -> Void = { _ in }
 
     @EnvironmentObject private var store: EventStore
+    @EnvironmentObject private var weather: WeatherStore
     @State private var adding = false
 
     var body: some View {
         NavigationStack {
             let events = store.events(on: date)
             List {
+                if let forecast = weather.forecast(on: date, calendar: .current) {
+                    DayForecastView(weather: forecast.weather, details: forecast.details)
+                        .listRowBackground(Color.clear)
+                }
                 if events.isEmpty {
                     Text("No events")
                         .foregroundStyle(Color.dimmedText)

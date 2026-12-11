@@ -45,6 +45,35 @@ struct DayWeather: Codable, Equatable {
     }
 }
 
+/// The numbers behind a day's forecast, for the day pane: the day's high and low, the best
+/// chance of rain or snow, and the strongest daylight wind. Amounts come from DayWeather.
+struct DayDetails: Codable, Equatable {
+    var highC: Double
+    var lowC: Double
+    /// 0...1, or nil when the service gave no probabilities.
+    var chance: Double?
+    var windKmh: Double
+}
+
+extension DayWeather {
+    /// A word or two for the day and an SF Symbol to match, picked the way the scene is drawn.
+    var condition: (name: String, symbol: String) {
+        if storm >= 0.3 { return ("Thunderstorms", "cloud.bolt.rain.fill") }
+        if snow >= 0.3 && rain >= 0.3 { return ("Rain and snow", "cloud.sleet.fill") }
+        if snow >= 0.3 { return ("Snow", "cloud.snow.fill") }
+        if rain >= 0.5 { return ("Rain", "cloud.rain.fill") }
+        if rain > 0 || snow > 0 {
+            if snow > rain { return ("Flurries", "cloud.snow.fill") }
+            return sun >= 0.25 ? ("Showers", "cloud.sun.rain.fill") : ("Drizzle", "cloud.drizzle.fill")
+        }
+        if fog >= 0.4 { return ("Fog", "cloud.fog.fill") }
+        if cloud >= 0.75 { return ("Cloudy", "cloud.fill") }
+        if sun >= 0.6 && cloud < 0.35 { return (wind >= 0.5 ? "Sunny and windy" : "Sunny", wind >= 0.5 ? "wind" : "sun.max.fill") }
+        if wind >= 0.5 { return ("Windy", "wind") }
+        return ("Partly cloudy", "cloud.sun.fill")
+    }
+}
+
 enum WeatherKind: CaseIterable {
     case sun, cloud, rain, snow, storm, fog
 }
@@ -61,6 +90,8 @@ enum WeatherSettings {
 final class WeatherStore: NSObject, ObservableObject {
     /// Keyed by "yyyy-MM-dd" in the forecast location's own days.
     @Published private(set) var days: [String: DayWeather] = [:]
+    /// Highs, lows, chances and wind for the same days, shown in the day pane.
+    @Published private(set) var details: [String: DayDetails] = [:]
     /// A short note for the settings menu when weather can't be shown.
     @Published private(set) var problem: String?
     /// Which service the shown forecast came from, for the settings menu.
@@ -84,10 +115,11 @@ final class WeatherStore: NSObject, ObservableObject {
         let latitude: Double
         let longitude: Double
         let days: [String: DayWeather]
+        var details: [String: DayDetails]?
         var source: Source?
         /// Bumped when DayWeather gains fields, so an older cache is refetched straight away.
         var version: Int?
-        static let currentVersion = 2
+        static let currentVersion = 3
     }
 
     override init() {
@@ -97,6 +129,7 @@ final class WeatherStore: NSObject, ObservableObject {
         if let data = UserDefaults.standard.data(forKey: Self.cacheKey),
            let cache = try? JSONDecoder().decode(Cache.self, from: data) {
             days = cache.days
+            details = cache.details ?? [:]
             source = cache.source
             // A cache from before Apple Weather was added is refetched straight away.
             lastFetch = cache.source == nil || cache.version != Cache.currentVersion ? nil : cache.fetched
@@ -107,25 +140,28 @@ final class WeatherStore: NSObject, ObservableObject {
     /// A made-up forecast shown instead of the real one, for previewing the scenes.
     @Published private(set) var usingFake = false
     private var fakeDays: [String: DayWeather] = [:]
+    private var fakeDetails: [String: DayDetails] = [:]
 
     func toggleFake() {
         if usingFake {
             usingFake = false
         } else {
-            fakeDays = Self.makeFake()
+            (fakeDays, fakeDetails) = Self.makeFake()
             usingFake = true
         }
     }
 
     /// Eighteen days from today of plausible-looking random weather. Spells tend to last a
     /// few days, the way real weather does, with some days in between that mix two kinds.
-    private static func makeFake() -> [String: DayWeather] {
+    private static func makeFake() -> ([String: DayWeather], [String: DayDetails]) {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
         enum Kind: CaseIterable { case sunny, partly, cloudy, rain, storm, snow, fog }
         func r(_ a: Double, _ b: Double) -> Double { Double.random(in: a...b) }
         var kind = Kind.allCases.randomElement()!
         var result: [String: DayWeather] = [:]
+        var details: [String: DayDetails] = [:]
+        var high = r(-2, 28)
         for i in 0..<18 {
             if i > 0, Double.random(in: 0...1) > 0.55 { kind = Kind.allCases.randomElement()! }
             let windy = Double.random(in: 0...1) < 0.35
@@ -139,11 +175,30 @@ final class WeatherStore: NSObject, ObservableObject {
             case .snow: d.cloud = r(0.8, 1); d.snow = r(0.5, 1); d.snowCm = r(2, 25)
             case .fog: d.fog = r(0.6, 1); d.cloud = r(0.4, 0.8)
             }
+            // Temperatures wander a few degrees a day; snow keeps them near freezing.
+            high = min(32, max(-8, high + r(-4, 4)))
+            if kind == .snow { high = min(high, r(-3, 2)) }
+            let chance: Double = switch kind {
+            case .sunny: r(0, 0.1)
+            case .partly, .fog: r(0, 0.25)
+            case .cloudy: r(0.1, 0.35)
+            case .rain, .storm, .snow: r(0.6, 1)
+            }
             if let day = cal.date(byAdding: .day, value: i, to: today) {
                 result[key(day, cal)] = d
+                details[key(day, cal)] = DayDetails(highC: high, lowC: high - r(4, 11), chance: chance,
+                                                    windKmh: 5 + d.wind * 50 + r(0, 6))
             }
         }
-        return result
+        return (result, details)
+    }
+
+    /// One day's forecast for the day pane, or nil for past days and days with none.
+    func forecast(on day: Date, calendar cal: Calendar) -> (weather: DayWeather, details: DayDetails?)? {
+        guard isEnabled, day >= cal.startOfDay(for: Date()) else { return nil }
+        let key = Self.key(day, cal)
+        guard let w = (usingFake ? fakeDays : days)[key] else { return nil }
+        return (w, (usingFake ? fakeDetails : details)[key])
     }
 
     var isEnabled: Bool {
@@ -224,9 +279,12 @@ final class WeatherStore: NSObject, ObservableObject {
         let lon = (coordinate.longitude * 100).rounded() / 100
 
         var summary: [String: DayWeather] = [:]
+        var dayDetails: [String: DayDetails] = [:]
         var from: Source = .apple
         do {
-            summary = Self.summarize(try await appleHours(lat, lon))
+            let hours = try await appleHours(lat, lon)
+            summary = Self.summarize(hours)
+            dayDetails = Self.details(hours)
             await loadAttribution()
         } catch {
             appleError = error.localizedDescription
@@ -234,7 +292,9 @@ final class WeatherStore: NSObject, ObservableObject {
         if summary.isEmpty {
             from = .openMeteo
             do {
-                summary = Self.summarize(try await openMeteoHours(lat, lon))
+                let hours = try await openMeteoHours(lat, lon)
+                summary = Self.summarize(hours)
+                dayDetails = Self.details(hours)
             } catch {
                 problem = "Couldn’t get the weather. It’ll try again later."
                 return
@@ -242,10 +302,11 @@ final class WeatherStore: NSObject, ObservableObject {
         }
         guard !summary.isEmpty else { return }
         days = summary
+        details = dayDetails
         source = from
         problem = nil
         lastFetch = Date()
-        let cache = Cache(fetched: Date(), latitude: lat, longitude: lon, days: summary, source: from, version: Cache.currentVersion)
+        let cache = Cache(fetched: Date(), latitude: lat, longitude: lon, days: summary, details: dayDetails, source: from, version: Cache.currentVersion)
         if let encoded = try? JSONEncoder().encode(cache) {
             UserDefaults.standard.set(encoded, forKey: Self.cacheKey)
         }
@@ -289,11 +350,19 @@ final class WeatherStore: NSObject, ObservableObject {
                 snowy: snowy,
                 stormy: [.isolatedThunderstorms, .scatteredThunderstorms, .thunderstorms, .strongStorms, .tropicalStorm, .hurricane].contains(c),
                 foggy: [.foggy, .haze, .smoky].contains(c),
+                tempC: hour.temperature.converted(to: .celsius).value,
                 windKmh: hour.wind.speed.converted(to: .kilometersPerHour).value,
                 rainMm: snowy ? 0 : mm,
                 snowCm: snowy ? mm : 0
             )
         }
+    }
+
+    /// Fetches Apple Weather's mark and legal link when a cached Apple forecast is shown
+    /// before this launch has fetched a new one.
+    func loadAttributionIfNeeded() async {
+        guard source == .apple, !usingFake else { return }
+        await loadAttribution()
     }
 
     private func loadAttribution() async {
@@ -332,6 +401,7 @@ final class WeatherStore: NSObject, ObservableObject {
                 snowy: (71...77).contains(code) || code == 85 || code == 86 || snowfall > 0 || temp <= 0.5,
                 stormy: (95...99).contains(code),
                 foggy: code == 45 || code == 48,
+                tempC: temp,
                 windKmh: Self.value(h.wind_speed_10m ?? [], i) ?? 0,
                 // Snowfall comes in cm; the rest of the precipitation counts as rain.
                 rainMm: max(0, (Self.value(h.precipitation ?? [], i) ?? 0) - snowfall * 0.7),
@@ -369,6 +439,7 @@ final class WeatherStore: NSObject, ObservableObject {
         let snowy: Bool
         let stormy: Bool
         let foggy: Bool
+        var tempC: Double = .nan
         var windKmh: Double = 0
         var rainMm: Double = 0
         var snowCm: Double = 0
@@ -426,6 +497,21 @@ final class WeatherStore: NSObject, ObservableObject {
                 rainMm: s.rainMm < 1 ? 0 : s.rainMm
             )
         }
+    }
+
+    /// Each day's high and low over all its hours, its best chance of rain or snow, and its
+    /// strongest daylight wind.
+    static func details(_ hours: [HourSample]) -> [String: DayDetails] {
+        var result: [String: DayDetails] = [:]
+        for h in hours where !h.tempC.isNaN {
+            var d = result[h.day] ?? DayDetails(highC: h.tempC, lowC: h.tempC, chance: nil, windKmh: 0)
+            d.highC = max(d.highC, h.tempC)
+            d.lowC = min(d.lowC, h.tempC)
+            if h.chance >= 0 { d.chance = max(d.chance ?? 0, h.chance) }
+            if h.isDaylight { d.windKmh = max(d.windKmh, h.windKmh) }
+            result[h.day] = d
+        }
+        return result
     }
 
     private static func value<T>(_ array: [T?], _ i: Int) -> T? {
