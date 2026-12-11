@@ -64,3 +64,26 @@ static float sdUnevenCapsule(float2 p, float r1, float r2, float h) {
     float a = clamp(g + pin * (1.0 - g), 0.0, 1.0);
     return half4(half3(min(col, float3(1.0))), half(a));
 }
+
+// A light seen through a lens: soft colored halo, hot pinpoint, and thin
+// diffraction spikes (a bright cross plus fainter diagonals) whose length
+// grows with brightness. Spikes stay screen-aligned like a camera's.
+[[ stitchable ]] half4 holidaySpike(float2 pos, float2 center, float radius, float bright, half4 color, float dark) {
+    float2 v = pos - center;
+    float d = length(v);
+    float g = exp(-d * d / (radius * radius)) * bright * (dark > 0.5 ? 0.6 : 0.4);
+    float pin = exp(-d * d / (radius * radius * 0.05)) * bright * 0.95;
+    float len = radius * (1.4 + 2.2 * bright * bright);
+    float w = 0.28;
+    float cross = exp(-v.y * v.y / (w * w)) * exp(-abs(v.x) / len)
+                + exp(-v.x * v.x / (w * w)) * exp(-abs(v.y) / len);
+    float2 r = float2(v.x + v.y, v.y - v.x) * 0.70710678;
+    float diag = exp(-r.y * r.y / (w * w)) * exp(-abs(r.x) / (len * 0.45))
+               + exp(-r.x * r.x / (w * w)) * exp(-abs(r.y) / (len * 0.45));
+    float s = (cross + 0.35 * diag) * bright * (dark > 0.5 ? 0.9 : 0.7);
+    float3 c = float3(color.rgb);
+    float3 white = mix(c, float3(1.0), 0.65);
+    float3 col = c * g + white * (pin + s);
+    float a = clamp(g + (pin + s) * (1.0 - g), 0.0, 1.0);
+    return half4(half3(min(col, float3(1.0))), half(a));
+}

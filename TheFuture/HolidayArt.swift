@@ -772,15 +772,18 @@ private struct HolidayScene {
         let glows = [rgb(1, 0.15, 0.12), rgb(1, 0.62, 0.1), rgb(0.2, 1, 0.35), rgb(0.25, 0.5, 1), rgb(1, 0.3, 0.7)]
         let images = names.map { ctx.resolve(Image("HolidayBulb\($0)")) }
         let count = Int(total / spacing)
-        let step = floor(t * 2)
-        let phase = t * 2 - step
-        let bw = 4.2
-        let bh = bw * 1.53
+        let bw = 3.0
+        let bh = 4.2 * 1.53
         for i in 1..<max(2, count) {
             let p = along(Double(i) * spacing)
             let breathe = 0.5 + 0.5 * sin(t * (1.1 + 1.2 * rnd(i, 111)) + rnd(i, 112) * 6.3)
-            let sparkle = rnd(i * 7919 + Int(step), 113) < 0.06 ? pow(1 - phase, 2) : 0
-            let bright = min(1, 0.35 + 0.45 * breathe + sparkle * 0.6)
+            // Now and then a bulb swells brighter and fades back over ~3s.
+            let period = 3.2
+            let loc = t / period + rnd(i, 115)
+            let slot = floor(loc)
+            let q = loc - slot
+            let swell = rnd(i * 7919 + Int(slot), 113) < 0.14 ? pow(sin(.pi * q), 2) : 0
+            let bright = min(1, 0.35 + 0.4 * breathe + swell * 0.55)
             let angle = atan2(p.inY, p.inX) + (rnd(i, 114) - 0.5) * 3.6
             var c = ctx
             c.opacity = 0.8 + 0.2 * bright
@@ -789,10 +792,11 @@ private struct HolidayScene {
             c.draw(images[i % 5], in: CGRect(x: -bw / 2, y: 0, width: bw, height: bh))
             let cx = p.x + cos(angle) * bh * 0.62
             let cy = p.y + sin(angle) * bh * 0.62
-            let r = 3.2 + 1.8 * bright
-            let shader = ShaderLibrary.holidayGlow(.float2(cx, cy), .float(r), .float(bright),
-                                                   .color(glows[i % 5]), .float(dark ? 1 : 0))
-            ctx.fill(Path(CGRect(x: cx - r * 2.2, y: cy - r * 2.2, width: r * 4.4, height: r * 4.4)), with: .shader(shader))
+            let r = 2.6 + 1.4 * bright
+            let shader = ShaderLibrary.holidaySpike(.float2(cx, cy), .float(r), .float(bright),
+                                                    .color(glows[i % 5]), .float(dark ? 1 : 0))
+            let e = r * (1.4 + 2.2 * bright * bright) * 4
+            ctx.fill(Path(CGRect(x: cx - e, y: cy - e, width: e * 2, height: e * 2)), with: .shader(shader))
         }
     }
 }
