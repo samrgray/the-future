@@ -58,13 +58,14 @@ struct BottomPane<Content: View>: View {
     /// Where a header drag lands: full height, half, or closed.
     private func settle(predictedTranslation: CGFloat) {
         let projected = restingHeight - predictedTranslation
+        if projected < medium * 0.55 {
+            // The pane's container animates the close, from where the finger left it.
+            onClose()
+            return
+        }
         withAnimation(.snappy) {
             dragY = 0
-            if projected < medium * 0.55 {
-                onClose()
-            } else {
-                height = projected > (medium + large) / 2 ? .large : .medium
-            }
+            height = projected > (medium + large) / 2 ? .large : .medium
         }
     }
 }

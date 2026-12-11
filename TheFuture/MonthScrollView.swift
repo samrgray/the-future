@@ -132,23 +132,27 @@ struct MonthScrollView: View {
 
                 // One pane for days and events, outside the menu's drag so a sideways swipe in
                 // it doesn't pull the menu out. It covers the bottom bar while it's open.
-                if pane != nil {
-                    BottomPane(
-                        height: $paneHeight,
-                        screenHeight: screenHeight,
-                        topInset: geo.safeAreaInsets.top,
-                        onClose: { pane = nil }
-                    ) {
-                        paneView
-                            .environmentObject(store)
+                // Its own container, so the slide in and out animates only the pane, not the
+                // month's event and day highlights changing underneath (which flashed).
+                ZStack {
+                    if pane != nil {
+                        BottomPane(
+                            height: $paneHeight,
+                            screenHeight: screenHeight,
+                            topInset: geo.safeAreaInsets.top,
+                            onClose: { pane = nil }
+                        ) {
+                            paneView
+                                .environmentObject(store)
+                        }
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .ignoresSafeArea(edges: .bottom)
+                        .simultaneousGesture(paneBackSwipe)
+                        .transition(.move(edge: .bottom))
                     }
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .ignoresSafeArea(edges: .bottom)
-                    .simultaneousGesture(paneBackSwipe)
-                    .transition(.move(edge: .bottom))
                 }
+                .animation(.snappy, value: pane == nil)
             }
-            .animation(.snappy, value: pane == nil)
         }
     }
 
@@ -494,9 +498,9 @@ struct MonthScrollView: View {
                 withAnimation(.easeOut(duration: 0.16)) {
                     paneBackX = width
                 } completion: {
-                    // The event leaves at once (it's already off to the right) as the day
-                    // slides in from the left; the offset resets for the next event.
-                    withAnimation(.snappy(duration: 0.28)) { pane = .day(day) }
+                    // The day was already showing underneath, so swapping it in changes nothing
+                    // on screen; the offset resets for the next event.
+                    pane = .day(day)
                     paneBackX = 0
                 }
             }
@@ -506,22 +510,29 @@ struct MonthScrollView: View {
     private var paneView: some View {
         switch pane {
         case .event(let event):
-            EventDetailView(event: event, onClose: { pane = nil })
-                .id(event.id)
-                .offset(x: paneBackX)
-                .transition(.identity)
+            ZStack {
+                // While the details are pulled aside, the day sits underneath, in place.
+                if paneBackX > 0, let day = paneReturnDay {
+                    dayView(day)
+                }
+                EventDetailView(event: event, onClose: { pane = nil })
+                    .id(event.id)
+                    .shadow(color: .black.opacity(paneBackX > 0 ? 0.18 : 0), radius: 8)
+                    .offset(x: paneBackX)
+            }
         case .day(let date):
-            DayEventsView(date: date, onOpenEvent: { event in
-                pane = .event(event)
-                paneReturnDay = date
-            })
-                .id(date)
-                // Slides in from the left after a swipe back from an event. Other changes
-                // aren't animated, so it appears in place.
-                .transition(.move(edge: .leading))
+            dayView(date)
         case nil:
             EmptyView()
         }
+    }
+
+    private func dayView(_ date: Date) -> some View {
+        DayEventsView(date: date, onOpenEvent: { event in
+            pane = .event(event)
+            paneReturnDay = date
+        })
+        .id(date)
     }
 
     private func show(_ content: PaneContent, week: Date) {
