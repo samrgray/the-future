@@ -1,0 +1,14 @@
+2026-12-11 23:59:33.572 xcodebuild[9885:31188] [MT] IDEDistribution: -[IDEDistributionLogging _createLoggingBundleAtPath:]: Created bundle at path "/var/folders/5n/5t77mfb93jd7q8v9s6f0dn0m0000gn/T/TheFuture_2026-12-11_23-59-33.570.xcdistributionlogs".
+Exported TheFuture to: /Users/runner/work/_temp/export
+** EXPORT SUCCEEDED **
+
+Running altool at path '/Applications/Xcode_27.2.app/Contents/SharedFrameworks/ContentDelivery.framework/Resources/altool'...
+
+2026-12-12 00:02:01.607 ERROR: [ContentDelivery.Uploader.787706D300] Failed to create URL for 'CDUploaderStateInfoResumeFilePath'. The file doesn’t exist. (4) The file doesn’t exist.
+2026-12-12 00:02:01.613  INFO: [ContentDelivery.Uploader.787706D300] 
+==========================================
+UPLOAD SUCCEEDED with no errors
+Delivery UUID: 1bac72e0-8ad4-42e6-b45f-6c68c507832c
+Transferred 3074218 bytes in 3.749 seconds (819.96KB/s, 6.560Mbps)
+==========================================
+No errors uploading archive at '/Users/runner/work/_temp/export/TheFuture.ipa'.
