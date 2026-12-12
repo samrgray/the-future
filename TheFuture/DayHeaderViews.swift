@@ -5,9 +5,13 @@ import SwiftUI
 /// small underneath.
 struct TearOffDate: View {
     let date: Date
+    /// Matches the forecast timeline beside it.
+    var height: CGFloat = 64
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        // The number grows to fill a taller page.
+        let numberSize = min(34, max(22, (height - 31) * 0.62))
         VStack(spacing: 0) {
             Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
                 .font(.system(size: 10, weight: .bold))
@@ -15,19 +19,19 @@ struct TearOffDate: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 15)
                 .background(Color.today)
+            Spacer(minLength: 0)
             Text(date.formatted(.dateTime.day()))
-                .font(.system(size: 25, weight: .semibold))
+                .font(.system(size: numberSize, weight: .semibold))
                 .foregroundStyle(Color.primary)
                 .monospacedDigit()
-                .padding(.top, 2)
+            Spacer(minLength: 0)
             Text(date.formatted(.dateTime.weekday(.abbreviated)).uppercased())
                 .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(Color.primary)
-                .padding(.top, -1)
                 .padding(.bottom, 5)
         }
         .lineLimit(1)
-        .frame(width: 48)
+        .frame(width: 48, height: height)
         .background(Color.paneBackground)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.today, lineWidth: 1.5))
@@ -37,10 +41,11 @@ struct TearOffDate: View {
     }
 }
 
-/// The day's forecast hour by hour across the pane: condition icons, a temperature line
-/// colored along a cold-to-hot spectrum with its numbers, a humidity line with its
-/// percentages, and bars and amounts for any rain or snow. Every hour is drawn; labels
-/// and numbers show every few hours so they fit.
+/// The day's forecast hour by hour across the pane. Overnight (midnight to 7am) is one
+/// column on the left: its low, average humidity and total rain or snow. The rest of the
+/// day is a graph: condition icons, a temperature line colored along a cold-to-hot
+/// spectrum with its numbers, humidity percentages, and bars and amounts for any rain or
+/// snow. Every hour is drawn; labels and numbers show every two hours so they fit.
 struct HourlyTimeline: View {
     let hours: [HourForecast]
     let isToday: Bool
@@ -50,44 +55,60 @@ struct HourlyTimeline: View {
     private static let iconY: CGFloat = 20
     private static let tempTop: CGFloat = 40
     private static let tempBottom: CGFloat = 62
-    private static let humidTop: CGFloat = 67
-    private static let humidBottom: CGFloat = 75
-    private static let humidTextY: CGFloat = 83
-    private static let precipTextY: CGFloat = 94
+    private static let humidTextY: CGFloat = 72
+    private static let precipTextY: CGFloat = 83
 
-    private var hasPrecip: Bool { hours.contains { $0.precipMm >= 0.1 } }
-    private var hasHumidity: Bool { hours.contains { $0.humidity >= 0 } }
+    /// Overnight is hours before this one.
+    private static let dayStart = 7
+    private static let nightWidth: CGFloat = 36
+    private static let nightGap: CGFloat = 8
+
+    /// The timeline's height for these hours, so the date beside it can match.
+    static func height(for hours: [HourForecast]) -> CGFloat {
+        if hours.contains(where: { FormatWeather.rainShows($0.precipMm) }) { return precipTextY + 6 }
+        if hours.contains(where: { $0.humidity >= 0 }) { return humidTextY + 6 }
+        return tempBottom + 4
+    }
+
+    private var dayHours: [HourForecast] { hours.filter { $0.hour >= Self.dayStart } }
+    private var nightHours: [HourForecast] { hours.filter { $0.hour < Self.dayStart } }
 
     var body: some View {
-        let height: CGFloat = hasPrecip ? Self.precipTextY + 6 : hasHumidity ? Self.humidTextY + 6 : Self.tempBottom + 4
         GeometryReader { geo in
-            let w = geo.size.width
+            let w = max(geo.size.width - Self.nightWidth - Self.nightGap, 1)
             let slots = Self.slots(width: w)
             ZStack(alignment: .topLeading) {
+                if let night = overnight {
+                    nightColumn(night)
+                }
                 Canvas { context, size in
                     draw(in: &context, width: size.width)
                 }
+                .frame(width: w)
+                .offset(x: Self.nightWidth + Self.nightGap)
                 ForEach(slots, id: \.self) { h in
-                    labels(hour: h, span: 24 / slots.count, width: w)
+                    labels(hour: h, width: w)
+                        .offset(x: Self.nightWidth + Self.nightGap)
                 }
             }
         }
-        .frame(height: height)
+        .frame(height: Self.height(for: hours))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
     }
 
     // MARK: Layout
 
-    /// The hour at the middle of each labelled stretch: 1, 4, 7… when eight fit, else 2, 6, 10….
+    /// The labelled hours: 8a, 10a … 10p, or every three hours when space is short.
     private static func slots(width: CGFloat) -> [Int] {
-        let count = width >= 250 ? 8 : 6
-        let span = 24 / count
-        return (0..<count).map { $0 * span + span / 2 }
+        let step = width >= 200 ? 2 : 3
+        return Array(stride(from: dayStart + 1, through: 22, by: step))
     }
 
+    private static func step(width: CGFloat) -> Int { width >= 200 ? 2 : 3 }
+
     private static func x(_ hour: Double, _ width: CGFloat) -> CGFloat {
-        CGFloat((hour + 0.5) / 24) * width
+        CGFloat((hour - Double(dayStart) + 0.5) / Double(24 - dayStart)) * width
     }
 
     private var tempRange: (lo: Double, span: Double) {
@@ -103,51 +124,108 @@ struct HourlyTimeline: View {
         return Self.tempBottom - CGFloat((t - r.lo) / r.span) * (Self.tempBottom - Self.tempTop)
     }
 
-    private func humidY(_ h: Double) -> CGFloat {
-        Self.humidBottom - CGFloat(h) * (Self.humidBottom - Self.humidTop)
+    private func hour(_ h: Int) -> HourForecast? {
+        let list = dayHours
+        return list.first { $0.hour == h } ?? list.min { abs($0.hour - h) < abs($1.hour - h) }
     }
 
-    private func hour(_ h: Int) -> HourForecast? {
-        hours.first { $0.hour == h } ?? hours.min { abs($0.hour - h) < abs($1.hour - h) }
+    // MARK: Overnight
+
+    private struct Overnight {
+        let low: Double
+        let humidity: Double?
+        let precip: Double
+        let symbol: String
+    }
+
+    private var overnight: Overnight? {
+        let night = nightHours
+        guard !night.isEmpty else { return nil }
+        let humid = night.map(\.humidity).filter { $0 >= 0 }
+        // The wettest hour's icon if any rain or snow is due, else the middle of the night's.
+        let wettest = night.max { $0.precipMm < $1.precipMm }
+        let symbol = (wettest?.precipMm ?? 0) >= 0.1 ? wettest!.symbol : (night.first { $0.hour == 3 } ?? night[night.count / 2]).symbol
+        return Overnight(low: night.map(\.tempC).min() ?? 0,
+                         humidity: humid.isEmpty ? nil : humid.reduce(0, +) / Double(humid.count),
+                         precip: night.reduce(0) { $0 + $1.precipMm },
+                         symbol: symbol)
+    }
+
+    private func nightColumn(_ n: Overnight) -> some View {
+        let x = Self.nightWidth / 2
+        return ZStack(alignment: .topLeading) {
+            Text(Self.uses24Hour ? "0–\(Self.dayStart)" : "12–\(Self.dayStart)a")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(Color.dimmedText)
+                .fixedSize()
+                .position(x: x, y: Self.labelY)
+            Image(systemName: Self.filled(n.symbol))
+                .symbolRenderingMode(.multicolor)
+                .font(.system(size: 13))
+                .position(x: x, y: Self.iconY)
+            Text(FormatWeather.degrees(n.low))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color.primary)
+                .monospacedDigit()
+                .fixedSize()
+                .position(x: x, y: tempY(n.low) - 9)
+            Circle()
+                .fill(Self.color(forTemperature: n.low))
+                .overlay(Circle().stroke(Color.paneBackground, lineWidth: 1))
+                .frame(width: 5, height: 5)
+                .position(x: x, y: tempY(n.low))
+            if let humidity = n.humidity {
+                Text(humidity.formatted(.percent.precision(.fractionLength(0))))
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Self.humidityColor)
+                    .monospacedDigit()
+                    .fixedSize()
+                    .position(x: x, y: Self.humidTextY)
+            }
+            if FormatWeather.rainShows(n.precip) {
+                Text(FormatWeather.rain(n.precip))
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Self.precipColor)
+                    .monospacedDigit()
+                    .fixedSize()
+                    .position(x: x, y: Self.precipTextY)
+            }
+            // Sets the night apart from the day's graph.
+            Rectangle()
+                .fill(Color.gridLine)
+                .frame(width: 0.5, height: Self.height(for: hours) - 4)
+                .position(x: Self.nightWidth + Self.nightGap / 2, y: Self.height(for: hours) / 2)
+        }
+        .frame(width: Self.nightWidth + Self.nightGap, alignment: .topLeading)
     }
 
     // MARK: Drawing
 
     private func draw(in context: inout GraphicsContext, width w: CGFloat) {
-        guard hours.count > 1 else { return }
-        let hairline = Color.gridLine
+        let day = dayHours
+        guard day.count > 1 else { return }
 
-        // Faint baselines under each graph.
-        for y in [Self.tempBottom] + (hasHumidity ? [Self.humidBottom] : []) {
-            var line = Path()
-            line.move(to: CGPoint(x: 0, y: y))
-            line.addLine(to: CGPoint(x: w, y: y))
-            context.stroke(line, with: .color(hairline), lineWidth: 0.5)
-        }
+        // A faint baseline under the graph.
+        var baseline = Path()
+        baseline.move(to: CGPoint(x: 0, y: Self.tempBottom))
+        baseline.addLine(to: CGPoint(x: w, y: Self.tempBottom))
+        context.stroke(baseline, with: .color(Color.gridLine), lineWidth: 0.5)
 
-        // Rain or snow per hour, rising from the temperature graph's baseline.
-        let barWidth = max(2, w / 24 - 2)
-        for h in hours where h.precipMm >= 0.05 {
+        // Rain or snow per hour, rising from the baseline.
+        let barWidth = max(2, w / CGFloat(24 - Self.dayStart) - 2)
+        for h in day where h.precipMm >= 0.05 {
             let tall = max(1.5, min(1, h.precipMm / 4) * 16)
             let rect = CGRect(x: Self.x(Double(h.hour), w) - barWidth / 2, y: Self.tempBottom - tall, width: barWidth, height: tall)
             context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(Self.precipColor.opacity(0.45)))
         }
 
-        // Temperature: a smooth line in spectrum colors with a faint fill beneath.
-        let tempPoints = hours.map { CGPoint(x: Self.x(Double($0.hour), w), y: tempY($0.tempC)) }
-        let gradient = Gradient(stops: hours.map {
-            .init(color: Self.color(forTemperature: $0.tempC), location: Self.x(Double($0.hour), w) / w)
+        // Temperature: a smooth line in spectrum colors.
+        let points = day.map { CGPoint(x: Self.x(Double($0.hour), w), y: tempY($0.tempC)) }
+        let gradient = Gradient(stops: day.map {
+            .init(color: Self.color(forTemperature: $0.tempC), location: max(0, min(1, Self.x(Double($0.hour), w) / w)))
         })
         let shading = GraphicsContext.Shading.linearGradient(gradient, startPoint: .zero, endPoint: CGPoint(x: w, y: 0))
-        let tempLine = Self.smoothPath(tempPoints)
-        var fill = tempLine
-        fill.addLine(to: CGPoint(x: tempPoints.last!.x, y: Self.tempBottom))
-        fill.addLine(to: CGPoint(x: tempPoints.first!.x, y: Self.tempBottom))
-        fill.closeSubpath()
-        var faint = context
-        faint.opacity = 0.16
-        faint.fill(fill, with: shading)
-        context.stroke(tempLine, with: shading, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+        context.stroke(Self.smoothPath(points), with: shading, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
 
         // Dots where the numbers are.
         for h in Self.slots(width: w) {
@@ -158,28 +236,23 @@ struct HourlyTimeline: View {
             context.stroke(dot, with: .color(Color.paneBackground), lineWidth: 1)
         }
 
-        // Humidity: a thin line in its own strip.
-        let humid = hours.filter { $0.humidity >= 0 }
-        if humid.count > 1 {
-            let line = Self.smoothPath(humid.map { CGPoint(x: Self.x(Double($0.hour), w), y: humidY($0.humidity)) })
-            context.stroke(line, with: .color(Self.humidityColor), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-        }
-
-        // Now, on today's timeline.
+        // Now, on today's timeline, once the night is over.
         if isToday {
             let cal = Calendar.current
             let now = Date()
             let hourNow = Double(cal.component(.hour, from: now)) + Double(cal.component(.minute, from: now)) / 60 - 0.5
-            let nx = Self.x(hourNow, w)
-            var line = Path()
-            line.move(to: CGPoint(x: nx, y: Self.iconY + 10))
-            line.addLine(to: CGPoint(x: nx, y: hasHumidity ? Self.humidBottom : Self.tempBottom))
-            context.stroke(line, with: .color(Color.today.opacity(0.8)), lineWidth: 1)
+            if hourNow >= Double(Self.dayStart) - 0.5 {
+                let nx = Self.x(hourNow, w)
+                var line = Path()
+                line.move(to: CGPoint(x: nx, y: Self.iconY + 10))
+                line.addLine(to: CGPoint(x: nx, y: Self.tempBottom))
+                context.stroke(line, with: .color(Color.today.opacity(0.8)), lineWidth: 1)
+            }
         }
     }
 
     @ViewBuilder
-    private func labels(hour h: Int, span: Int, width w: CGFloat) -> some View {
+    private func labels(hour h: Int, width w: CGFloat) -> some View {
         if let f = hour(h) {
             let x = Self.x(Double(f.hour), w)
             Text(Self.hourLabel(f.hour))
@@ -198,17 +271,20 @@ struct HourlyTimeline: View {
                 .fixedSize()
                 .position(x: x, y: tempY(f.tempC) - 9)
             if f.humidity >= 0 {
-                Text((f.humidity).formatted(.percent.precision(.fractionLength(0))))
+                Text(f.humidity.formatted(.percent.precision(.fractionLength(0))))
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(Self.humidityColor)
                     .monospacedDigit()
                     .fixedSize()
                     .position(x: x, y: Self.humidTextY)
             }
-            // The stretch's total, so a wet hour between labels still counts.
-            let start = h - span / 2
-            let total = hours.filter { $0.hour >= start && $0.hour < start + span }.reduce(0) { $0 + $1.precipMm }
-            if total >= 0.1 {
+            // The stretch's total, so a wet hour between labels still counts. The first
+            // label also takes 7am and the last takes the hours to midnight.
+            let step = Self.step(width: w)
+            let start = h == Self.slots(width: w).first ? Self.dayStart : h - step / 2
+            let end = h == Self.slots(width: w).last ? 24 : h - step / 2 + step
+            let total = dayHours.filter { $0.hour >= start && $0.hour < end }.reduce(0) { $0 + $1.precipMm }
+            if FormatWeather.rainShows(total) {
                 Text(FormatWeather.rain(total))
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(Self.precipColor)
@@ -220,11 +296,17 @@ struct HourlyTimeline: View {
     }
 
     private var accessibilityText: String {
-        let parts = Self.slots(width: 300).compactMap { h -> String? in
+        var parts: [String] = []
+        if let n = overnight {
+            var s = "Overnight low \(FormatWeather.degrees(n.low))"
+            if FormatWeather.rainShows(n.precip) { s += ", \(FormatWeather.rain(n.precip))" }
+            parts.append(s)
+        }
+        parts += Self.slots(width: 300).compactMap { h -> String? in
             guard let f = hour(h) else { return nil }
             var s = "\(Self.hourLabel(f.hour)) \(FormatWeather.degrees(f.tempC))"
             if f.humidity >= 0 { s += ", humidity \(f.humidity.formatted(.percent.precision(.fractionLength(0))))" }
-            if f.precipMm >= 0.1 { s += ", \(FormatWeather.rain(f.precipMm))" }
+            if FormatWeather.rainShows(f.precipMm) { s += ", \(FormatWeather.rain(f.precipMm))" }
             return s
         }
         return "Hourly forecast. " + parts.joined(separator: "; ")
@@ -242,7 +324,7 @@ struct HourlyTimeline: View {
         return "\(h)\(hour < 12 ? "a" : "p")"
     }
 
-    private static let uses24Hour: Bool = {
+    static let uses24Hour: Bool = {
         let format = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
         return format.contains("H") || format.contains("k")
     }()
@@ -301,9 +383,14 @@ enum FormatWeather {
             .formatted(.measurement(width: .narrow, usage: .weather, numberFormatStyle: .number.precision(.fractionLength(0))))
     }
 
-    /// "1.2mm" or "0.05in".
+    /// "1.20mm" or "0.05″": two decimal places.
     static func rain(_ mm: Double) -> String {
         Measurement(value: mm, unit: UnitLength.millimeters)
-            .formatted(.measurement(width: .narrow, usage: .rainfall, numberFormatStyle: .number.precision(.significantDigits(1...2))))
+            .formatted(.measurement(width: .narrow, usage: .rainfall, numberFormatStyle: .number.precision(.fractionLength(2))))
+    }
+
+    /// Whether an amount is worth showing: it doesn't round to zero at two decimal places.
+    static func rainShows(_ mm: Double) -> Bool {
+        mm > 0 && rain(mm).contains { $0.isNumber && $0 != "0" }
     }
 }

@@ -46,8 +46,9 @@ struct DayEventsView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
-            TearOffDate(date: date)
-            if let hours = weather.hours(on: date, calendar: .current) {
+            let hours = weather.hours(on: date, calendar: .current)
+            TearOffDate(date: date, height: hours.map { HourlyTimeline.height(for: $0) } ?? 64)
+            if let hours {
                 HourlyTimeline(hours: hours, isToday: Calendar.current.isDateInToday(date))
                     .frame(maxWidth: .infinity)
             } else {
