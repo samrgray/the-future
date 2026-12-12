@@ -234,7 +234,7 @@ float3 cloudLayer(thread const Ctx &C, float2 p, float cover, float seed, float 
   float e=m+edgeD*tops*(d-0.16)*mix(0.6,1.0,amp);
   float w=0.009;   // about one pixel of the field at phone scale
   float a=ss(th-w, th+w, e);
-  a*=ss(0.0,0.3,cover);                  // and they fade as well as shrink onto sunny days
+  a*=ss(0.0,0.12,cover);                 // only the last wisps onto a clear day fade; real clouds are opaque
   float t=clamp((e-th)/0.09,0.0,1.0);
   t=clamp(t*0.75+(d-0.16)*2.2*amp*ss(0.0,0.5,t),0.0,1.0);   // interior texture from the billows
   float l=clamp((d-dUp)*5.0,0.0,1.0)*t*amp;
@@ -323,9 +323,6 @@ float3 scene(thread const Ctx &C, float2 p, float3 col, bool dark, float2 fragPx
     float3 cc=mix(float3(0.12,0.125,0.14), float3(0.29,0.30,0.33), ct)+cl_l*0.13+wet*float3(0.05,0.06,0.08);
     cc*=1.0-sun*0.3*ct;
     cc+=float3(1.0,0.88,0.68)*rim*0.6;
-    // The sun's glow lights the cloud too, so a cloud is always brighter than the glow around it
-    // and reads as in front of it, not as a dim patch seen through the haze.
-    cc+=float3(1.0,0.80,0.55)*light*1.15;
     col=mix(col, cc, ca);
     col+=float3(0.8,0.85,1.0)*flash(C)*st*0.35*ca;
   } else {
