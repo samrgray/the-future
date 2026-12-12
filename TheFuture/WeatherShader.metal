@@ -232,8 +232,9 @@ float3 cloudLayer(thread const Ctx &C, float2 p, float cover, float seed, float 
   float m=silField(C, uv,seed)-vbias(C, p.y+(d-0.16)*14.0*edgeD*4.0,uv,seed);
   float tops=C.FLAT>0.5 ? ss(LOW*0.9,LOW*0.2,p.y) : 1.0;   // with flat bases, the lumps are on top
   float e=m+edgeD*tops*(d-0.16)*mix(0.6,1.0,amp);
-  float w=0.009;   // about one pixel of the field at phone scale
-  float a=ss(th-w, th+w, e);
+  // A soft rim a few pixels wide, mostly on the inside so the outline doesn't grow: the very
+  // edge fades instead of being one hard, aliased pixel. The body stays opaque.
+  float a=ss(th-0.006, th+0.03, e);
   a*=ss(0.0,0.12,cover);                 // only the last wisps onto a clear day fade; real clouds are opaque
   float t=clamp((e-th)/0.09,0.0,1.0);
   t=clamp(t*0.75+(d-0.16)*2.2*amp*ss(0.0,0.5,t),0.0,1.0);   // interior texture from the billows
