@@ -317,7 +317,9 @@ float3 scene(thread const Ctx &C, float2 p, float3 col, bool dark, float2 fragPx
   col=mix(col, dark ? float3(0.12,0.125,0.14)+wet*0.03 : float3(0.86,0.87,0.90)-wet*0.05, sheet);
 
   // thin parts of a cloud glow when the sun is behind it (silver lining)
-  float rim=(1.0-ct)*sun;
+  // The backlit edge reaches full brightness with only some sun, so it shows on partly sunny
+  // days too; the sunlight itself stays as it was.
+  float rim=(1.0-ct)*ss(0.05,0.45,sun);
   if(dark){
     // dimmer than before so clouds sit back in dark mode; rain and storm clouds stay a touch lighter and bluer
     float3 cc=mix(float3(0.12,0.125,0.14), float3(0.29,0.30,0.33), ct)+cl_l*0.13+wet*float3(0.05,0.06,0.08);
