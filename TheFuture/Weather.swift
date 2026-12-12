@@ -74,6 +74,19 @@ extension DayWeather {
     }
 }
 
+/// One hour of a day's forecast, for the day pane's hourly timeline.
+struct HourForecast: Codable, Equatable {
+    /// 0...23 in the forecast location's own day.
+    var hour: Int
+    var tempC: Double
+    /// 0...1.
+    var humidity: Double
+    /// Liquid amount in mm (snow counted as its water).
+    var precipMm: Double
+    /// An SF Symbol for the hour's condition.
+    var symbol: String
+}
+
 enum WeatherKind: CaseIterable {
     case sun, cloud, rain, snow, storm, fog
 }
@@ -92,6 +105,8 @@ final class WeatherStore: NSObject, ObservableObject {
     @Published private(set) var days: [String: DayWeather] = [:]
     /// Highs, lows, chances and wind for the same days, shown in the day pane.
     @Published private(set) var details: [String: DayDetails] = [:]
+    /// Each day's hours, in order, for the day pane's timeline.
+    @Published private(set) var hourly: [String: [HourForecast]] = [:]
     /// A short note for the settings menu when weather can't be shown.
     @Published private(set) var problem: String?
     /// Which service the shown forecast came from, for the settings menu.
@@ -116,10 +131,11 @@ final class WeatherStore: NSObject, ObservableObject {
         let longitude: Double
         let days: [String: DayWeather]
         var details: [String: DayDetails]?
+        var hourly: [String: [HourForecast]]?
         var source: Source?
         /// Bumped when DayWeather gains fields, so an older cache is refetched straight away.
         var version: Int?
-        static let currentVersion = 3
+        static let currentVersion = 4
     }
 
     override init() {
@@ -130,6 +146,7 @@ final class WeatherStore: NSObject, ObservableObject {
            let cache = try? JSONDecoder().decode(Cache.self, from: data) {
             days = cache.days
             details = cache.details ?? [:]
+            hourly = cache.hourly ?? [:]
             source = cache.source
             // A cache from before Apple Weather was added is refetched straight away.
             lastFetch = cache.source == nil || cache.version != Cache.currentVersion ? nil : cache.fetched
@@ -141,12 +158,14 @@ final class WeatherStore: NSObject, ObservableObject {
     @Published private(set) var usingFake = false
     private var fakeDays: [String: DayWeather] = [:]
     private var fakeDetails: [String: DayDetails] = [:]
+    private var fakeHourly: [String: [HourForecast]] = [:]
 
     func toggleFake() {
         if usingFake {
             usingFake = false
         } else {
             (fakeDays, fakeDetails) = Self.makeFake()
+            fakeHourly = Self.fakeHours(fakeDays, fakeDetails)
             usingFake = true
         }
     }
@@ -191,6 +210,41 @@ final class WeatherStore: NSObject, ObservableObject {
             }
         }
         return (result, details)
+    }
+
+    /// Hours for the made-up days: temperatures swing from the low before dawn to the high
+    /// mid-afternoon, humidity runs opposite, and wet days spread their amount over the hours.
+    private static func fakeHours(_ days: [String: DayWeather], _ details: [String: DayDetails]) -> [String: [HourForecast]] {
+        var result: [String: [HourForecast]] = [:]
+        for (key, w) in days {
+            guard let d = details[key] else { continue }
+            let total = w.rainMm + w.snowCm
+            let wetHours = Set((0..<24).shuffled().prefix(total > 0 ? Int.random(in: 4...14) : 0))
+            let wetCount = Double(max(wetHours.count, 1))
+            result[key] = (0..<24).map { h in
+                // Warmest at 3pm, coolest at 3am.
+                let warm = (cos(Double(h - 15) / 24 * 2 * .pi) + 1) / 2
+                let temp = d.lowC + (d.highC - d.lowC) * warm
+                let wet = wetHours.contains(h)
+                let night = h < 7 || h > 18
+                var symbol = w.condition.symbol
+                if night, symbol == "sun.max.fill" { symbol = "moon.stars.fill" }
+                if night, symbol == "cloud.sun.fill" { symbol = "cloud.moon.fill" }
+                if !wet, total > 0 { symbol = night ? "cloud.moon.fill" : "cloud.fill" }
+                return HourForecast(hour: h, tempC: temp,
+                                    humidity: min(1, max(0.25, 0.9 - warm * 0.35 + (wet ? 0.08 : 0) + Double.random(in: -0.04...0.04))),
+                                    precipMm: wet ? total / wetCount * Double.random(in: 0.5...1.5) : 0,
+                                    symbol: symbol)
+            }
+        }
+        return result
+    }
+
+    /// The day's hours for the timeline, or nil when there are none for it.
+    func hours(on day: Date, calendar cal: Calendar) -> [HourForecast]? {
+        guard forecast(on: day, calendar: cal) != nil else { return nil }
+        let list = (usingFake ? fakeHourly : hourly)[Self.key(day, cal)] ?? []
+        return list.count >= 12 ? list : nil
     }
 
     /// One day's forecast for the day pane, or nil for past days and days with none.
@@ -280,11 +334,13 @@ final class WeatherStore: NSObject, ObservableObject {
 
         var summary: [String: DayWeather] = [:]
         var dayDetails: [String: DayDetails] = [:]
+        var dayHours: [String: [HourForecast]] = [:]
         var from: Source = .apple
         do {
             let hours = try await appleHours(lat, lon)
             summary = Self.summarize(hours)
             dayDetails = Self.details(hours)
+            dayHours = Self.hourly(hours)
             await loadAttribution()
         } catch {
             appleError = error.localizedDescription
@@ -295,6 +351,7 @@ final class WeatherStore: NSObject, ObservableObject {
                 let hours = try await openMeteoHours(lat, lon)
                 summary = Self.summarize(hours)
                 dayDetails = Self.details(hours)
+                dayHours = Self.hourly(hours)
             } catch {
                 problem = "Couldn’t get the weather. It’ll try again later."
                 return
@@ -303,10 +360,11 @@ final class WeatherStore: NSObject, ObservableObject {
         guard !summary.isEmpty else { return }
         days = summary
         details = dayDetails
+        hourly = dayHours
         source = from
         problem = nil
         lastFetch = Date()
-        let cache = Cache(fetched: Date(), latitude: lat, longitude: lon, days: summary, details: dayDetails, source: from, version: Cache.currentVersion)
+        let cache = Cache(fetched: Date(), latitude: lat, longitude: lon, days: summary, details: dayDetails, hourly: dayHours, source: from, version: Cache.currentVersion)
         if let encoded = try? JSONEncoder().encode(cache) {
             UserDefaults.standard.set(encoded, forKey: Self.cacheKey)
         }
@@ -343,6 +401,10 @@ final class WeatherStore: NSObject, ObservableObject {
             let mm = hour.precipitationAmount.converted(to: .millimeters).value
             return HourSample(
                 day: Self.key(hour.date, cal),
+                hour: cal.component(.hour, from: hour.date),
+                humidity: hour.humidity,
+                precipMm: mm,
+                symbol: hour.symbolName,
                 isDaylight: hour.isDaylight,
                 chance: hour.precipitationChance,
                 codeSaysWet: rainyCode.contains(c),
@@ -376,7 +438,7 @@ final class WeatherStore: NSObject, ObservableObject {
         url.queryItems = [
             .init(name: "latitude", value: String(lat)),
             .init(name: "longitude", value: String(lon)),
-            .init(name: "hourly", value: "temperature_2m,precipitation_probability,weather_code,cloud_cover,snowfall,is_day,precipitation,wind_speed_10m"),
+            .init(name: "hourly", value: "temperature_2m,precipitation_probability,weather_code,cloud_cover,snowfall,is_day,precipitation,wind_speed_10m,relative_humidity_2m"),
             .init(name: "forecast_days", value: "16"),
             .init(name: "timezone", value: "auto"),
         ]
@@ -391,8 +453,13 @@ final class WeatherStore: NSObject, ObservableObject {
             let temp = Self.value(h.temperature_2m, i) ?? 10
             let snowfall = Self.value(h.snowfall, i) ?? 0
             let chance = Self.value(h.precipitation_probability, i).map { $0 / 100 }
+            let isDay = Self.value(h.is_day, i).map { $0 == 1 } ?? (7...18).contains(hour)
             return HourSample(
                 day: String(time.prefix(10)),
+                hour: hour,
+                humidity: (Self.value(h.relative_humidity_2m ?? [], i) ?? .nan) / 100,
+                precipMm: Self.value(h.precipitation ?? [], i) ?? 0,
+                symbol: Self.symbol(code: code, isDay: isDay),
                 // Daylight per the forecast; if missing, 8am to 6pm.
                 isDaylight: Self.value(h.is_day, i).map { $0 == 1 } ?? (8...18).contains(hour),
                 chance: chance ?? -1,
@@ -426,11 +493,32 @@ final class WeatherStore: NSObject, ObservableObject {
         let is_day: [Int?]
         let precipitation: [Double?]?
         let wind_speed_10m: [Double?]?
+        let relative_humidity_2m: [Double?]?
+    }
+
+    /// An SF Symbol for an Open-Meteo (WMO) weather code.
+    static func symbol(code: Int, isDay: Bool) -> String {
+        switch code {
+        case 0: isDay ? "sun.max" : "moon.stars"
+        case 1, 2: isDay ? "cloud.sun" : "cloud.moon"
+        case 3: "cloud"
+        case 45, 48: "cloud.fog"
+        case 51...57: "cloud.drizzle"
+        case 65, 82: "cloud.heavyrain"
+        case 61...67, 80, 81: isDay && code >= 80 ? "cloud.sun.rain" : "cloud.rain"
+        case 71...77, 85, 86: "cloud.snow"
+        case 95...99: "cloud.bolt.rain"
+        default: isDay ? "cloud.sun" : "cloud.moon"
+        }
     }
 
     /// One forecast hour, from either service.
     struct HourSample {
         let day: String
+        var hour: Int = 12
+        var humidity: Double = .nan
+        var precipMm: Double = 0
+        var symbol: String = "cloud"
         let isDaylight: Bool
         /// 0...1, or negative when the service gave none.
         let chance: Double
@@ -497,6 +585,18 @@ final class WeatherStore: NSObject, ObservableObject {
                 rainMm: s.rainMm < 1 ? 0 : s.rainMm
             )
         }
+    }
+
+    /// Each day's hours in order, for the day pane's timeline.
+    static func hourly(_ hours: [HourSample]) -> [String: [HourForecast]] {
+        var result: [String: [HourForecast]] = [:]
+        for h in hours where !h.tempC.isNaN {
+            result[h.day, default: []].append(HourForecast(
+                hour: h.hour, tempC: h.tempC,
+                humidity: h.humidity.isNaN ? -1 : h.humidity,
+                precipMm: h.precipMm, symbol: h.symbol))
+        }
+        return result.mapValues { $0.sorted { $0.hour < $1.hour } }
     }
 
     /// Each day's high and low over all its hours, its best chance of rain or snow, and its

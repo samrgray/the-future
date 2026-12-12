@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Every event on one day, opened from a day cell or "+N more". The date and the
-/// day's forecast share one row at the top, which is also the pane's drag handle.
+/// Every event on one day, opened from a day cell or "+N more". The date (a tear-off
+/// calendar page) and the day's hourly forecast share one row at the top, which is also
+/// the pane's drag handle.
 struct DayEventsView: View {
     let date: Date
     /// Called when an event in the list is tapped; the pane then shows that event's details.
@@ -44,15 +45,17 @@ struct DayEventsView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Text(date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
-                .font(.system(size: 17, weight: .semibold))
-                .lineLimit(1)
-                .layoutPriority(1)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
-            if let forecast = weather.forecast(on: date, calendar: .current) {
-                DayForecastView(weather: forecast.weather, details: forecast.details)
+        HStack(alignment: .top, spacing: 12) {
+            TearOffDate(date: date)
+            if let hours = weather.hours(on: date, calendar: .current) {
+                HourlyTimeline(hours: hours, isToday: Calendar.current.isDateInToday(date))
+                    .frame(maxWidth: .infinity)
+            } else {
+                Spacer(minLength: 0)
+                if let forecast = weather.forecast(on: date, calendar: .current) {
+                    DayForecastView(weather: forecast.weather, details: forecast.details)
+                        .frame(height: 64)
+                }
             }
             Button {
                 adding = true
